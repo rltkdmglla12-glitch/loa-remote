@@ -10,7 +10,7 @@ import java.util.Map;
  */
 class Layout {
     /** Raise when buttons are added or moved, and teach {@link #upgrade} about the change. */
-    static final int VERSION = 2;
+    static final int VERSION = 3;
 
     static class Spot {
         char anchor;
@@ -31,25 +31,27 @@ class Layout {
         }
     }
 
-    private static final String[] SKILLS = {"s1", "s2", "s3", "s4"}, ITEMS = {"i1", "i2", "i3", "i4"};
-    private static final float HUB_X = .30f, HUB_Y = .78f, SKILL = .19f;
+    private static final String[] ITEMS = {"i1", "i2", "i3", "i4"};
+    private static final float HUB_X = .30f, HUB_Y = .78f;
 
     static Map<String, Spot> defaults() {
         Map<String, Spot> m = new LinkedHashMap<>();
         m.put("stick", new Spot('l', .33f, .72f, .32f, false));
-        m.put("switch", new Spot('r', HUB_X, HUB_Y, .17f, false));
+        // Space sits in the middle with QWER around it and ASDF around those
+        m.put("dodge", new Spot('r', HUB_X, HUB_Y, .17f, false));
+        int[] inner = {200, 153, 106, 59}, outer = {190, 163, 136, 109};
         for (int i = 0; i < 4; i++) {
-            m.put(SKILLS[i], around(207 - 46 * i, .256f, SKILL));
+            m.put("s" + (i + 1), around(inner[i], .25f, .17f));
+            m.put("s" + (i + 5), around(outer[i], .44f, .15f));
         }
         // 1 at the bottom, 4 at the top
         for (int i = 0; i < 4; i++) {
-            m.put(ITEMS[i], around(202 - 16 * i, .414f, .105f));
+            m.put(ITEMS[i], around(191 - 14 * i, .60f, .105f));
         }
-        m.put("atk", new Spot('r', .545f, .475f, .11f, false));
-        m.put("dodge", new Spot('r', .13f, .89f, .125f, false));
-        m.put("act", new Spot('r', .11f, .69f, .11f, false));
+        m.put("atk", new Spot('r', .62f, .30f, .11f, false));
+        m.put("act", new Spot('r', .12f, .90f, .11f, false));
         m.put("awk", new Spot('r', .11f, .385f, .16f, false));
-        m.put("awake", new Spot('r', .29f, .345f, .15f, false));
+        m.put("awake", new Spot('r', .27f, .27f, .15f, false));
         m.put("z", new Spot('c', -.36f, .80f, .10f, false));
         m.put("x", new Spot('c', .06f, .80f, .10f, false));
         m.put("bag", new Spot('l', .10f, .10f, .11f, false));
@@ -68,7 +70,7 @@ class Layout {
     }
 
     /**
-     * Brings a version 1 layout up to date. The right side was redesigned, so it takes the new
+     * Brings an older layout up to date. The right side was redesigned, so it takes the new
      * places; buttons on the left and in the centre stay where the player put them.
      */
     static Map<String, Spot> upgrade(Map<String, Spot> saved) {

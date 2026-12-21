@@ -59,7 +59,10 @@ public class LoaControls {
     private static final int ICON_REFRESH_MS = 100;
     private static final int TAP_MS = 40;
     private static final String PREFS = "loa_controls", LAYOUT = "layout",
-            LAYOUT_VERSION = "layoutVersion";
+            LAYOUT_VERSION = "layoutVersion", LAYOUT_UNFOLDED = "layoutUnfolded",
+            FOLDED_HEIGHT = "foldedHeightDp";
+    /** Screens narrower than this, such as an opened Fold, keep their own layout. */
+    private static final float WIDE = 1.7f;
 
     private final Context context;
     private final NvConnection conn;
@@ -75,9 +78,11 @@ public class LoaControls {
     private final View.OnLayoutChangeListener layoutListener;
 
     private boolean visible, buttonsOff, editing, stopped;
+    /** Which layout is loaded: null before the screen size is known. */
+    private Boolean unfolded;
     /** Touches this close to a button, as a fraction of the screen height, are taken as misses. */
     private static final float MISS_MARGIN = .045f;
-    private boolean confirmDrag, moveWithLeft, touchLocked, secondRow;
+    private boolean confirmDrag, moveWithLeft, touchLocked;
     private LoaButton selected;
     /** Key codes of the skills that are aimed first and confirmed on release. */
     private final Set<String> targeted;
@@ -108,7 +113,6 @@ public class LoaControls {
         touchLocked = prefs.getBoolean("touchLocked", true);
 
         addDefaults();
-        loadLayout();
         parent.addView(new Guard(context), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         for (LoaButton b : buttons) {
@@ -142,15 +146,13 @@ public class LoaControls {
     private void addDefaults() {
         Map<String, Layout.Spot> home = Layout.defaults();
         add(home, "stick", LoaButton.STICK, 0xFFFFFFFF);
-        add(home, "switch", LoaButton.SWITCH, 0xFF4FE0CF).icon(R.drawable.loa_switch);
         add(home, "atk", LoaButton.AIMED, 0xFFC9A25A).key("C", 0x43).icon(R.drawable.loa_atk);
 
-        String[] pairs = {"QA", "WS", "ED", "RF"};
-        int[] topX = {705, 752, 799, 846}, bottomX = {727, 773, 820, 868};
-        for (int i = 0; i < 4; i++) {
+        String keys = "QWERASDF";
+        int[] iconX = {705, 752, 799, 846, 727, 773, 820, 868};
+        for (int i = 0; i < 8; i++) {
             add(home, "s" + (i + 1), LoaButton.AIMED, 0xFFE6D3A3)
-                    .key(pairs[i].substring(0, 1), pairs[i].charAt(0)).mirror(topX[i], 1000, 42)
-                    .pair(pairs[i].substring(1), pairs[i].charAt(1), bottomX[i], 1047);
+                    .key(keys.substring(i, i + 1), keys.charAt(i)).mirror(iconX[i], i < 4 ? 1000 : 1047, 42);
         }
 
         add(home, "dodge", LoaButton.AIMED, 0xFF8FA3B5).key("Space", 0x20).icon(R.drawable.loa_dodge);
@@ -173,7 +175,6 @@ public class LoaControls {
         add(home, "map", LoaButton.KEY, 0xFFB4C6C3).key("M", 0x4D).icon(R.drawable.loa_map);
         add(home, "set", LoaButton.SETTINGS, 0xFF4FE0CF).icon(R.drawable.loa_set);
         add(home, "lock", LoaButton.LOCK, 0xFF4FE0CF);
-        showRow();
         showLock();
     }
 
@@ -185,25 +186,7 @@ public class LoaControls {
         return b;
     }
 
-    // ---- Skill rows and touch lock ---------------------------------------------------------
-
-    /** Shows the other row of skills on all four skill buttons. Nothing is sent to the game. */
-    void switchRow() {
-        secondRow = !secondRow;
-        for (LoaButton b : buttons) {
-            b.swap();
-        }
-        showRow();
-    }
-
-    /** The switch button is labelled with the row it will bring up. */
-    private void showRow() {
-        for (LoaButton b : buttons) {
-            if (b.type == LoaButton.SWITCH) {
-                b.relabel(secondRow ? "QWER" : "ASDF");
-            }
-        }
-    }
+    // ---- Touch lock ---------------------------------------------------------------------
 
     void toggleLock() {
         touchLocked = !touchLocked;
@@ -241,10 +224,10 @@ public class LoaControls {
             if (touchLocked || editing) {
                 return true;
             }
-            float h = parent.getHeight();
+            float u = unit();
             for (LoaButton b : buttons) {
-                if (!b.off && Math.hypot(e.getX() - centerX(b), e.getY() - b.y * h)
-                        < (b.size / 2 + MISS_MARGIN) * h) {
+                if (!b.off && Math.hypot(e.getX() - centerX(b), e.getY() - centerY(b))
+                        < (b.size / 2 + MISS_MARGIN) * u) {
                     return true;
                 }
             }
@@ -252,10 +235,35 @@ public class LoaControls {
         }
     }
 
-    /** Positions are fractions of the screen height, measured from the button's own edge. */
-    float centerX(LoaButton b) {
+    private boolean isUnfolded() {
+        return parent.getWidth() < WIDE * parent.getHeight();
+    }
+
+    /**
+     * The length that positions and sizes are measured in. On a phone it is the screen height; on
+     * a tall screen such as an opened Fold it is the height of the folded screen, so that buttons
+     * keep the size of a finger instead of growing with the screen.
+     */
+    float unit() {
         float h = parent.getHeight(), w = parent.getWidth();
-        return b.anchor == 'l' ? b.x * h : b.anchor == 'r' ? w - b.x * h : w / 2 + b.x * h;
+        if (unfolded == null || !unfolded) {
+            // Short wide phones narrow the unit so the two sides of the layout do not meet
+            return Math.min(h, w / 2.1f);
+        }
+        float folded = prefs.getFloat(FOLDED_HEIGHT, 0) * context.getResources().getDisplayMetrics().density;
+        return Math.min(Math.min(h, w / 2.2f), folded > 0 ? folded : Float.MAX_VALUE);
+    }
+
+    /** Positions are measured from the button's own edge, in {@link #unit()}s. */
+    float centerX(LoaButton b) {
+        float u = unit(), w = parent.getWidth();
+        return b.anchor == 'l' ? b.x * u : b.anchor == 'r' ? w - b.x * u : w / 2 + b.x * u;
+    }
+
+    /** Top buttons stay near the top and bottom buttons near the bottom on a tall screen. */
+    float centerY(LoaButton b) {
+        float u = unit();
+        return b.vAnchor == 't' ? b.y * u : parent.getHeight() - (1 - b.y) * u;
     }
 
     private void place() {
@@ -263,13 +271,30 @@ public class LoaControls {
         if (h == 0) {
             return;
         }
+        boolean nowUnfolded = isUnfolded();
+        if (!nowUnfolded) {
+            float dp = h / context.getResources().getDisplayMetrics().density;
+            if (Math.abs(prefs.getFloat(FOLDED_HEIGHT, 0) - dp) > 1) {
+                prefs.edit().putFloat(FOLDED_HEIGHT, dp).apply();
+            }
+        }
+        if (unfolded == null || unfolded != nowUnfolded) {
+            unfolded = nowUnfolded;
+            // Undo belongs to the layout it was made in
+            history.clear();
+            loadLayout();
+            if (editing) {
+                showToolbar();
+            }
+        }
+        float u = unit();
         for (LoaButton b : buttons) {
-            int size = Math.round(b.size * h * LoaButton.VIEW_SCALE);
+            int size = Math.round(b.size * u * LoaButton.VIEW_SCALE);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) b.getLayoutParams();
             lp.width = lp.height = size;
             lp.gravity = Gravity.TOP | Gravity.LEFT;
             lp.leftMargin = Math.round(centerX(b) - size / 2f);
-            lp.topMargin = Math.round(b.y * h - size / 2f);
+            lp.topMargin = Math.round(centerY(b) - size / 2f);
             // Buttons near an edge may extend past it
             lp.rightMargin = lp.bottomMargin = -size;
             b.setLayoutParams(lp);
@@ -502,9 +527,6 @@ public class LoaControls {
         if (editing) {
             if (selected != null && (selected.isSkill() || selected.type == LoaButton.ITEM)) {
                 targetTool(selected.label, selected.vk);
-                if (selected.pairLabel() != null) {
-                    targetTool(selected.pairLabel(), selected.pairVk());
-                }
             }
             tool("작게", () -> resize(-.012f));
             tool("크게", () -> resize(.012f));
@@ -585,11 +607,12 @@ public class LoaControls {
     }
 
     void dragTo(LoaButton b, float cx, float cy) {
-        float h = parent.getHeight(), w = parent.getWidth(), r = b.size * h / 2;
+        float h = parent.getHeight(), w = parent.getWidth(), u = unit(), r = b.size * u / 2;
         cx = Math.max(r, Math.min(w - r, cx));
         cy = Math.max(r, Math.min(h - r, cy));
-        b.x = b.anchor == 'l' ? cx / h : b.anchor == 'r' ? (w - cx) / h : (cx - w / 2) / h;
-        b.y = cy / h;
+        b.x = b.anchor == 'l' ? cx / u : b.anchor == 'r' ? (w - cx) / u : (cx - w / 2) / u;
+        b.vAnchor = b.anchor == 'r' || cy >= h / 2 ? 'b' : 't';
+        b.y = b.vAnchor == 't' ? cy / u : 1 - (h - cy) / u;
         place();
     }
 
@@ -602,7 +625,11 @@ public class LoaControls {
     }
 
     void save() {
-        prefs.edit().putString(LAYOUT, layoutJson()).putInt(LAYOUT_VERSION, Layout.VERSION).apply();
+        if (unfolded != null && unfolded) {
+            prefs.edit().putString(LAYOUT_UNFOLDED, layoutJson()).apply();
+        } else {
+            prefs.edit().putString(LAYOUT, layoutJson()).putInt(LAYOUT_VERSION, Layout.VERSION).apply();
+        }
         place();
     }
 
@@ -611,7 +638,7 @@ public class LoaControls {
         try {
             for (LoaButton b : buttons) {
                 all.put(new JSONObject().put("id", b.id).put("x", b.x).put("y", b.y)
-                        .put("s", b.size).put("off", b.off));
+                        .put("s", b.size).put("v", String.valueOf(b.vAnchor)).put("off", b.off));
             }
         } catch (JSONException e) {
             throw new IllegalStateException(e);
@@ -620,6 +647,15 @@ public class LoaControls {
     }
 
     private void loadLayout() {
+        if (unfolded) {
+            String own = prefs.getString(LAYOUT_UNFOLDED, null);
+            if (own == null && prefs.getInt(LAYOUT_VERSION, 1) >= Layout.VERSION) {
+                // The first time the screen is opened, start from the folded arrangement
+                own = prefs.getString(LAYOUT, null);
+            }
+            applyLayout(own);
+            return;
+        }
         String json = prefs.getString(LAYOUT, null);
         applyLayout(json);
         if (json == null || prefs.getInt(LAYOUT_VERSION, 1) >= Layout.VERSION) {
@@ -642,6 +678,7 @@ public class LoaControls {
             Layout.Spot p = now.get(b.id);
             b.x = p.x;
             b.y = p.y;
+            b.vAnchor = b.homeAnchor();
             b.size = p.size;
             b.off = p.off;
         }
@@ -666,6 +703,8 @@ public class LoaControls {
                         b.y = (float) o.getDouble("y");
                         b.size = (float) o.getDouble("s");
                         b.off = o.getBoolean("off");
+                        String v = o.optString("v", "");
+                        b.vAnchor = v.isEmpty() ? b.homeAnchor() : v.charAt(0);
                     }
                 }
             }

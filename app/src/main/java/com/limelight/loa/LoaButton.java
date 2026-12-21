@@ -16,8 +16,8 @@ import android.view.View;
 /** One round on-screen control. Each is its own view so that Android splits touches between them. */
 @SuppressLint("ViewConstructor")
 class LoaButton extends View {
-    static final int STICK = 0, KEY = 1, AIMED = 2, ITEM = 3, SETTINGS = 4, SWITCH = 5, LOCK = 6;
-    /** The view is larger than the circle, leaving room for the key and pair labels. */
+    static final int STICK = 0, KEY = 1, AIMED = 2, ITEM = 3, SETTINGS = 4, LOCK = 6;
+    /** The view is larger than the circle, leaving room for the key label. */
     static final float VIEW_SCALE = 1.3f;
 
     final String id;
@@ -28,6 +28,8 @@ class LoaButton extends View {
     private final LoaControls controls;
 
     float x, y, size;
+    /** Whether y is kept from the 't'op or the 'b'ottom edge; matters only on tall screens. */
+    char vAnchor;
     boolean off;
     private Boolean homeOff;
 
@@ -42,10 +44,6 @@ class LoaButton extends View {
     boolean aimed;
     private Rect mirror;
     private Drawable icon;
-
-    private String pairLabel;
-    private int pairVk;
-    private Rect pairMirror;
 
     private int pointer = -1;
     private boolean held, dragged;
@@ -68,6 +66,7 @@ class LoaButton extends View {
         this.x = homeX = x;
         this.y = homeY = y;
         this.size = homeSize = size;
+        this.vAnchor = homeAnchor();
         this.color = color;
         ring.setStyle(Paint.Style.STROKE);
         text.setTextAlign(Paint.Align.CENTER);
@@ -92,14 +91,6 @@ class LoaButton extends View {
         return this;
     }
 
-    LoaButton pair(String label, int vk, int cx, int cy) {
-        int side = mirror.width();
-        pairLabel = label;
-        pairVk = vk;
-        pairMirror = new Rect(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2);
-        return this;
-    }
-
     boolean hasMirror() {
         return mirror != null;
     }
@@ -108,16 +99,8 @@ class LoaButton extends View {
         return held;
     }
 
-    String pairLabel() {
-        return pairLabel;
-    }
-
-    int pairVk() {
-        return pairVk;
-    }
-
     boolean isSkill() {
-        return pairLabel != null || id.equals("awk") || id.equals("awake");
+        return id.matches("s[1-8]") || id.equals("awk") || id.equals("awake");
     }
 
     void relabel(String s) {
@@ -128,21 +111,6 @@ class LoaButton extends View {
         }
     }
 
-    void swap() {
-        if (pairLabel == null) {
-            return;
-        }
-        String l = label;
-        int v = vk;
-        Rect m = mirror;
-        key(pairLabel, pairVk);
-        mirror = pairMirror;
-        pairLabel = l;
-        pairVk = v;
-        pairMirror = m;
-        invalidate();
-    }
-
     void resetPlace() {
         if (homeOff == null) {
             homeOff = off;
@@ -150,7 +118,13 @@ class LoaButton extends View {
         x = homeX;
         y = homeY;
         size = homeSize;
+        vAnchor = homeAnchor();
         off = homeOff;
+    }
+
+    /** The skill cluster on the right stays together at the bottom; elsewhere the nearer edge. */
+    char homeAnchor() {
+        return anchor == 'r' || y >= .5f ? 'b' : 't';
     }
 
     // ---- Touch -----------------------------------------------------------------------------
@@ -216,10 +190,6 @@ class LoaButton extends View {
             return;
         }
         if (type == SETTINGS || type == LOCK) {
-            return;
-        }
-        if (type == SWITCH) {
-            controls.switchRow();
             return;
         }
         held = true;
@@ -354,9 +324,6 @@ class LoaButton extends View {
             pill(canvas, label, c, c + r * .92f, r * .36f, Color.WHITE);
         } else if (mirror != null && icons != null) {
             pill(canvas, controls.isTargeted(vk) ? label + " ◎" : label, c, c + r * .92f, r * .36f, Color.WHITE);
-        }
-        if (pairLabel != null) {
-            pill(canvas, pairLabel, c - r * .82f, c - r * .82f, r * .36f, 0xFFDCE8E5);
         }
         selection(canvas, c, r, line);
     }
