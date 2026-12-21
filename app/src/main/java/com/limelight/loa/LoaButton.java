@@ -35,6 +35,9 @@ class LoaButton extends View {
     int vk;
     /** The key currently held down on the PC, or 0. Kept so that release always matches press. */
     int sentKey;
+    /** The targeted skill waiting to be confirmed, or 0, and when it was first pressed. */
+    int targetKey;
+    long targetTime;
     private Rect mirror;
     private Drawable icon;
 
@@ -97,6 +100,18 @@ class LoaButton extends View {
 
     boolean hasMirror() {
         return mirror != null;
+    }
+
+    boolean isHeld() {
+        return held;
+    }
+
+    String pairLabel() {
+        return pairLabel;
+    }
+
+    int pairVk() {
+        return pairVk;
     }
 
     boolean isSkill() {
@@ -336,7 +351,7 @@ class LoaButton extends View {
         if (icon != null && !label.isEmpty()) {
             pill(canvas, label, c, c + r * .92f, r * .36f, Color.WHITE);
         } else if (mirror != null && icons != null) {
-            pill(canvas, label, c, c + r * .92f, r * .36f, Color.WHITE);
+            pill(canvas, controls.isTargeted(vk) ? label + " ◎" : label, c, c + r * .92f, r * .36f, Color.WHITE);
         }
         if (pairLabel != null) {
             pill(canvas, pairLabel, c - r * .82f, c - r * .82f, r * .36f, 0xFFDCE8E5);

@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.PixelCopy;
@@ -33,12 +34,14 @@ import org.json.JSONObject;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Touch controls drawn over the stream. One touch produces one key press; nothing is repeated
- * or pressed on its own. Skill pictures are copied out of the video frame that is already on
+ * or pressed on its own, except that a skill marked as targeted is confirmed when the finger lifts. Skill pictures are copied out of the video frame that is already on
  * screen. Skill buttons change between the two skill rows only with the switch button.
  */
 public class LoaControls {
@@ -72,6 +75,8 @@ public class LoaControls {
     private static final float MISS_MARGIN = .045f;
     private boolean aimOnRelease, moveWithLeft, touchLocked, secondRow;
     private LoaButton selected;
+    /** Key codes of the skills that are aimed first and confirmed on release. */
+    private final Set<String> targeted;
 
     // Movement and aim
     private double facing = -Math.PI / 2;
@@ -95,6 +100,7 @@ public class LoaControls {
 
         aimOnRelease = prefs.getBoolean("aimOnRelease", false);
         moveWithLeft = prefs.getBoolean("moveWithLeft", false);
+        targeted = new HashSet<>(prefs.getStringSet("targeted", new HashSet<>()));
         touchLocked = prefs.getBoolean("touchLocked", true);
 
         addDefaults();
@@ -336,7 +342,12 @@ public class LoaControls {
         if (b.type == LoaButton.AIMED && aiming == null && !moving) {
             pointAt(facing, MOVE_REACH);
         }
-        if (!usesRelease(b)) {
+        if (isTargeted(b.vk)) {
+            // The first press makes the game show the target area; release() confirms it
+            b.targetKey = b.vk;
+            b.targetTime = SystemClock.uptimeMillis();
+            tap(b.vk, 0);
+        } else if (!usesRelease(b)) {
             b.sentKey = b.vk;
             key(b.sentKey, true);
         }
@@ -349,25 +360,59 @@ public class LoaControls {
     }
 
     void release(LoaButton b, boolean cancelled) {
-        if (b.sentKey != 0) {
+        long wait = 0;
+        if (b.targetKey != 0) {
+            if (!cancelled) {
+                // After a quick tap, leave the game time to see the first press end
+                wait = Math.max(0, b.targetTime + 2 * TAP_MS - SystemClock.uptimeMillis());
+                tap(b.targetKey, wait);
+            }
+            b.targetKey = 0;
+        } else if (b.sentKey != 0) {
             key(b.sentKey, false);
             b.sentKey = 0;
         } else if (usesRelease(b) && !cancelled) {
-            final int vk = b.vk;
-            key(vk, true);
-            handler.postDelayed(() -> key(vk, false), TAP_MS);
+            tap(b.vk, 0);
         }
         if (aiming == b) {
-            aiming = null;
-            if (moving) {
-                // Let the aimed key press land before the cursor returns to the walking direction
-                handler.postDelayed(() -> {
-                    if (moving && aiming == null) {
+            // Let the key press land where it was aimed before the stick takes the cursor back
+            handler.postDelayed(() -> {
+                if (aiming == b && !b.isHeld()) {
+                    aiming = null;
+                    if (moving) {
                         pointAt(facing, MOVE_REACH);
                     }
-                }, TAP_MS);
-            }
+                }
+            }, wait + TAP_MS);
         }
+    }
+
+    private void tap(int vk, long wait) {
+        if (wait > 0) {
+            handler.postDelayed(() -> key(vk, true), wait);
+        } else {
+            key(vk, true);
+        }
+        handler.postDelayed(() -> key(vk, false), wait + TAP_MS);
+    }
+
+    /** Targeted skills need a second press in the game to confirm where they land. */
+    boolean isTargeted(int vk) {
+        return targeted.contains(String.valueOf(vk));
+    }
+
+    private void toggleTargeted(int vk) {
+        String id = String.valueOf(vk);
+        if (!targeted.remove(id)) {
+            targeted.add(id);
+        }
+        // SharedPreferences must be given its own copy
+        prefs.edit().putStringSet("targeted", new HashSet<>(targeted)).apply();
+        showToolbar();
+    }
+
+    private void targetTool(String label, int vk) {
+        tool(label + (isTargeted(vk) ? " 타겟: 켜짐" : " 타겟: 꺼짐"), () -> toggleTargeted(vk));
     }
 
     private boolean usesRelease(LoaButton b) {
@@ -451,6 +496,12 @@ public class LoaControls {
     private void showToolbar() {
         toolbar.removeAllViews();
         if (editing) {
+            if (selected != null && (selected.isSkill() || selected.type == LoaButton.ITEM)) {
+                targetTool(selected.label, selected.vk);
+                if (selected.pairLabel() != null) {
+                    targetTool(selected.pairLabel(), selected.pairVk());
+                }
+            }
             tool("작게", () -> resize(-.012f));
             tool("크게", () -> resize(.012f));
             tool(selected != null && selected.off ? "보이기" : "숨기기", () -> {
