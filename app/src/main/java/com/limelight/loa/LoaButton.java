@@ -16,7 +16,7 @@ import android.view.View;
 /** One round on-screen control. Each is its own view so that Android splits touches between them. */
 @SuppressLint("ViewConstructor")
 class LoaButton extends View {
-    static final int STICK = 0, KEY = 1, AIMED = 2, ITEM = 3, SETTINGS = 4;
+    static final int STICK = 0, KEY = 1, AIMED = 2, ITEM = 3, SETTINGS = 4, SWITCH = 5, LOCK = 6;
     /** The view is larger than the circle, leaving room for the key and pair labels. */
     static final float VIEW_SCALE = 1.3f;
 
@@ -39,7 +39,9 @@ class LoaButton extends View {
     private Drawable icon;
 
     private String pairLabel;
-    private int pairVk;
+    private int pairVk, firstVk;
+    /** Chosen by hand while on cooldown: stay until that cooldown is over. */
+    private boolean pinned;
     private Rect pairMirror;
     private CooldownWatch watch, pairWatch;
 
@@ -93,6 +95,7 @@ class LoaButton extends View {
         watch = new CooldownWatch();
         pairWatch = new CooldownWatch();
         pairLabel = label;
+        firstVk = this.vk;
         pairVk = vk;
         pairMirror = new Rect(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2);
         return this;
@@ -103,7 +106,26 @@ class LoaButton extends View {
     }
 
     boolean isSkill() {
-        return pairLabel != null || id.equals("awk");
+        return pairLabel != null || id.equals("awk") || id.equals("awake");
+    }
+
+    boolean showsSecond() {
+        return pairLabel != null && vk != firstVk;
+    }
+
+    void showSecond(boolean second) {
+        if (pairLabel != null && showsSecond() != second) {
+            swap();
+            pinned = true;
+        }
+    }
+
+    void relabel(String s) {
+        if (!s.equals(label)) {
+            label = s;
+            setContentDescription(s);
+            invalidate();
+        }
     }
 
     void swap() {
@@ -121,6 +143,7 @@ class LoaButton extends View {
         pairMirror = m;
         watch = pairWatch;
         pairWatch = w;
+        pinned = false;
         invalidate();
     }
 
@@ -131,7 +154,10 @@ class LoaButton extends View {
         }
         watch.update(brightness(icons, mirror));
         pairWatch.update(brightness(icons, pairMirror));
-        if (maySwap && !held && watch.isCooling() && !pairWatch.isCooling()) {
+        if (!watch.isCooling()) {
+            pinned = false;
+        }
+        if (maySwap && !held && !pinned && watch.isCooling() && !pairWatch.isCooling()) {
             swap();
         }
     }
@@ -240,10 +266,15 @@ class LoaButton extends View {
             return;
         }
         if (onBadge) {
-            swap();
+            showSecond(!showsSecond());
+            controls.showRow();
             return;
         }
-        if (type == SETTINGS) {
+        if (type == SETTINGS || type == LOCK) {
+            return;
+        }
+        if (type == SWITCH) {
+            controls.switchRow();
             return;
         }
         held = true;
@@ -303,6 +334,10 @@ class LoaButton extends View {
             if (!cancelled) {
                 controls.toggleSettings();
             }
+        } else if (type == LOCK) {
+            if (!cancelled) {
+                controls.toggleLock();
+            }
         } else if (held) {
             held = false;
             if (type == STICK) {
@@ -316,7 +351,7 @@ class LoaButton extends View {
     }
 
     void cancelTouch() {
-        if (type != SETTINGS) {
+        if (type != SETTINGS && type != LOCK) {
             end(true);
         }
     }

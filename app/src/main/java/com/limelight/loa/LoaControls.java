@@ -1,5 +1,6 @@
 package com.limelight.loa;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
@@ -10,6 +11,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.PixelCopy;
 import android.view.SurfaceView;
 import android.view.View;
@@ -30,7 +32,9 @@ import org.json.JSONObject;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Touch controls drawn over the stream. One touch produces one key press; nothing is repeated
@@ -41,13 +45,14 @@ public class LoaControls {
     /** Icon rectangles below are measured on a 1920x1080 game screen. */
     static final int REF_W = 1920, REF_H = 1080;
     /** The part of the screen that holds every icon we show. */
-    static final Rect BAR = new Rect(612, 974, 1220, 1074);
+    static final Rect BAR = new Rect(548, 974, 1220, 1074);
     /** Where the player's character stands on screen. */
     private static final float HERO_X = 0.5f, HERO_Y = 0.47f;
     private static final float MOVE_REACH = 0.22f, AIM_MIN = 0.10f, AIM_MAX = 0.36f;
     private static final int ICON_REFRESH_MS = 100;
     private static final int TAP_MS = 40;
-    private static final String PREFS = "loa_controls", LAYOUT = "layout";
+    private static final String PREFS = "loa_controls", LAYOUT = "layout",
+            LAYOUT_VERSION = "layoutVersion";
 
     private final Context context;
     private final NvConnection conn;
@@ -63,7 +68,13 @@ public class LoaControls {
     private final View.OnLayoutChangeListener layoutListener;
 
     private boolean visible, buttonsOff, editing, stopped;
-    private boolean aimOnRelease, moveWithLeft, swapEveryUse;
+    /** When a skill button changes to its paired skill. The switch button works in every mode. */
+    private static final int SWAP_COOLDOWN = 0, SWAP_EVERY_USE = 1, SWAP_BY_HAND = 2;
+    private static final String[] SWAP_NAMES = {"교체: 쿨타임", "교체: 쓸 때마다", "교체: 직접"};
+    /** Touches this close to a button, as a fraction of the screen height, are taken as misses. */
+    private static final float MISS_MARGIN = .045f;
+    private boolean aimOnRelease, moveWithLeft, touchLocked;
+    private int swapMode;
     private LoaButton selected;
 
     // Movement and aim
@@ -88,10 +99,14 @@ public class LoaControls {
 
         aimOnRelease = prefs.getBoolean("aimOnRelease", false);
         moveWithLeft = prefs.getBoolean("moveWithLeft", false);
-        swapEveryUse = prefs.getBoolean("swapEveryUse", false);
+        touchLocked = prefs.getBoolean("touchLocked", true);
+        swapMode = prefs.getInt("swapMode",
+                prefs.getBoolean("swapEveryUse", false) ? SWAP_EVERY_USE : SWAP_COOLDOWN);
 
         addDefaults();
-        applyLayout(prefs.getString(LAYOUT, null));
+        loadLayout();
+        parent.addView(new Guard(context), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         for (LoaButton b : buttons) {
             parent.addView(b, new FrameLayout.LayoutParams(1, 1));
         }
@@ -121,55 +136,126 @@ public class LoaControls {
     // ---- Buttons ---------------------------------------------------------------------------
 
     private void addDefaults() {
-        add(new LoaButton(this, "stick", LoaButton.STICK, 'l', .33f, .72f, .32f, 0xFFFFFFFF));
-        add(new LoaButton(this, "atk", LoaButton.AIMED, 'r', .30f, .78f, .22f, 0xFFC9A25A)
-                .key("C", 0x43).icon(R.drawable.loa_atk));
+        Map<String, Layout.Spot> home = Layout.defaults();
+        add(home, "stick", LoaButton.STICK, 0xFFFFFFFF);
+        add(home, "switch", LoaButton.SWITCH, 0xFF4FE0CF).icon(R.drawable.loa_switch);
+        add(home, "atk", LoaButton.AIMED, 0xFFC9A25A).key("C", 0x43).icon(R.drawable.loa_atk);
 
         String[] pairs = {"QA", "WS", "ED", "RF"};
         int[] topX = {705, 752, 799, 846}, bottomX = {727, 773, 820, 868};
         for (int i = 0; i < 4; i++) {
-            double a = Math.toRadians(213 - 46 * i);
-            add(new LoaButton(this, "s" + (i + 1), LoaButton.AIMED, 'r',
-                    (float) (.30 - .205 * Math.cos(a)), (float) (.78 - .205 * Math.sin(a)), .15f, 0xFFE6D3A3)
-                    .key(pairs[i].substring(0, 1), pairs[i].charAt(0)).mirror(topX[i], 1001, 42)
-                    .pair(pairs[i].substring(1), pairs[i].charAt(1), bottomX[i], 1047));
+            add(home, "s" + (i + 1), LoaButton.AIMED, 0xFFE6D3A3)
+                    .key(pairs[i].substring(0, 1), pairs[i].charAt(0)).mirror(topX[i], 1000, 42)
+                    .pair(pairs[i].substring(1), pairs[i].charAt(1), bottomX[i], 1047);
         }
 
-        add(new LoaButton(this, "dodge", LoaButton.AIMED, 'r', .13f, .89f, .125f, 0xFF8FA3B5)
-                .key("Space", 0x20).icon(R.drawable.loa_dodge));
-        add(new LoaButton(this, "act", LoaButton.KEY, 'r', .11f, .69f, .11f, 0xFF8FA3B5)
-                .key("G", 0x47).icon(R.drawable.loa_act));
-        add(new LoaButton(this, "awk", LoaButton.AIMED, 'r', .11f, .45f, .15f, 0xFFA45CFF)
-                .key("V", 0x56).mirror(640, 1024, 44));
+        add(home, "dodge", LoaButton.AIMED, 0xFF8FA3B5).key("Space", 0x20).icon(R.drawable.loa_dodge);
+        add(home, "act", LoaButton.KEY, 0xFF8FA3B5).key("G", 0x47).icon(R.drawable.loa_act);
+        // Hyper awakening skill, then the awakening itself
+        add(home, "awk", LoaButton.AIMED, 0xFF6FC3FF).key("Caps", 0x14).mirror(650, 1024, 44);
+        add(home, "awake", LoaButton.AIMED, 0xFFA45CFF).key("V", 0x56).mirror(580, 1024, 48);
 
-        int[] angles = {177, 157, 137, 197}, itemX = {1051, 1097, 1144, 1191};
+        int[] itemX = {1051, 1097, 1144, 1191};
         for (int i = 0; i < 4; i++) {
-            double a = Math.toRadians(angles[i]);
-            add(new LoaButton(this, "i" + (i + 1), LoaButton.ITEM, 'r',
-                    (float) (.30 - .345 * Math.cos(a)), (float) (.78 - .345 * Math.sin(a)), .105f, 0xFFE6D3A3)
-                    .key("" + (i + 1), '1' + i).mirror(itemX[i], 1047, 42));
+            add(home, "i" + (i + 1), LoaButton.ITEM, 0xFFE6D3A3)
+                    .key("" + (i + 1), '1' + i).mirror(itemX[i], 1047, 42);
         }
 
-        add(new LoaButton(this, "z", LoaButton.KEY, 'c', -.36f, .80f, .10f, 0xFFFFB03C)
-                .key("Z", 0x5A).icon(R.drawable.loa_z));
-        add(new LoaButton(this, "x", LoaButton.KEY, 'c', .14f, .80f, .10f, 0xFFFFB03C)
-                .key("X", 0x58).icon(R.drawable.loa_x));
-        add(new LoaButton(this, "bag", LoaButton.KEY, 'l', .10f, .10f, .11f, 0xFFB4C6C3)
-                .key("I", 0x49).icon(R.drawable.loa_bag));
-        add(new LoaButton(this, "esc", LoaButton.KEY, 'l', .24f, .10f, .11f, 0xFFB4C6C3)
-                .key("Esc", 0x1B).icon(R.drawable.loa_esc));
-        add(new LoaButton(this, "chat", LoaButton.KEY, 'l', .10f, .92f, .10f, 0xFFB4C6C3)
-                .key("Enter", 0x0D).icon(R.drawable.loa_chat));
-        LoaButton map = new LoaButton(this, "map", LoaButton.KEY, 'l', .52f, .10f, .11f, 0xFFB4C6C3)
-                .key("M", 0x4D).icon(R.drawable.loa_map);
-        map.off = true;
-        add(map);
-        add(new LoaButton(this, "set", LoaButton.SETTINGS, 'l', .38f, .10f, .11f, 0xFF4FE0CF)
-                .icon(R.drawable.loa_set));
+        add(home, "z", LoaButton.KEY, 0xFFFFB03C).key("Z", 0x5A).icon(R.drawable.loa_z);
+        add(home, "x", LoaButton.KEY, 0xFFFFB03C).key("X", 0x58).icon(R.drawable.loa_x);
+        add(home, "bag", LoaButton.KEY, 0xFFB4C6C3).key("I", 0x49).icon(R.drawable.loa_bag);
+        add(home, "esc", LoaButton.KEY, 0xFFB4C6C3).key("Esc", 0x1B).icon(R.drawable.loa_esc);
+        add(home, "chat", LoaButton.KEY, 0xFFB4C6C3).key("Enter", 0x0D).icon(R.drawable.loa_chat);
+        add(home, "map", LoaButton.KEY, 0xFFB4C6C3).key("M", 0x4D).icon(R.drawable.loa_map);
+        add(home, "set", LoaButton.SETTINGS, 0xFF4FE0CF).icon(R.drawable.loa_set);
+        add(home, "lock", LoaButton.LOCK, 0xFF4FE0CF);
+        showRow();
+        showLock();
     }
 
-    private void add(LoaButton b) {
+    private LoaButton add(Map<String, Layout.Spot> home, String id, int type, int color) {
+        Layout.Spot p = home.get(id);
+        LoaButton b = new LoaButton(this, id, type, p.anchor, p.x, p.y, p.size, color);
+        b.off = p.off;
         buttons.add(b);
+        return b;
+    }
+
+    // ---- Skill rows and touch lock ---------------------------------------------------------
+
+    /** Shows the other row of skills on all four skill buttons. Nothing is sent to the game. */
+    void switchRow() {
+        boolean second = !mostlySecondRow();
+        for (LoaButton b : buttons) {
+            b.showSecond(second);
+        }
+        showRow();
+    }
+
+    private boolean mostlySecondRow() {
+        int second = 0;
+        for (LoaButton b : buttons) {
+            if (b.showsSecond()) {
+                second++;
+            }
+        }
+        return second > 2;
+    }
+
+    /** The switch button is labelled with the row it will bring up. */
+    void showRow() {
+        for (LoaButton b : buttons) {
+            if (b.type == LoaButton.SWITCH) {
+                b.relabel(mostlySecondRow() ? "QWER" : "ASDF");
+            }
+        }
+    }
+
+    void toggleLock() {
+        touchLocked = !touchLocked;
+        prefs.edit().putBoolean("touchLocked", touchLocked).apply();
+        showLock();
+    }
+
+    private void showLock() {
+        for (LoaButton b : buttons) {
+            if (b.type == LoaButton.LOCK) {
+                b.icon(touchLocked ? R.drawable.loa_locked : R.drawable.loa_unlocked);
+                b.relabel(touchLocked ? "터치 잠금" : "터치 켜짐");
+            }
+        }
+    }
+
+    /**
+     * Lies between the buttons and the video. It keeps touches from clicking in the game while the
+     * screen is locked, and always when they land just beside a button.
+     */
+    private class Guard extends View {
+        Guard(Context context) {
+            super(context);
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            if (e.getActionMasked() != MotionEvent.ACTION_DOWN) {
+                return true;
+            }
+            if (!visible || buttonsOff) {
+                return false;
+            }
+            if (touchLocked || editing) {
+                return true;
+            }
+            float h = parent.getHeight();
+            for (LoaButton b : buttons) {
+                if (!b.off && Math.hypot(e.getX() - centerX(b), e.getY() - b.y * h)
+                        < (b.size / 2 + MISS_MARGIN) * h) {
+                    return true;
+                }
+            }
+            return false;
+        }
     }
 
     /** Positions are fractions of the screen height, measured from the button's own edge. */
@@ -304,8 +390,9 @@ public class LoaControls {
 
     private void swapAfterUse(LoaButton b) {
         // Without pictures there is no cooldown to see, so fall back to taking turns
-        if (swapEveryUse || front == null) {
+        if (swapMode == SWAP_EVERY_USE || (swapMode == SWAP_COOLDOWN && front == null)) {
             b.swap();
+            showRow();
         }
     }
 
@@ -347,11 +434,12 @@ public class LoaControls {
                         back = front;
                         front = done;
                         for (LoaButton b : buttons) {
-                            b.watchCooldown(front, !swapEveryUse && !editing);
+                            b.watchCooldown(front, swapMode == SWAP_COOLDOWN && !editing);
                             if (b.hasMirror()) {
                                 b.invalidate();
                             }
                         }
+                        showRow();
                     }
                 }, handler);
             } catch (IllegalArgumentException e) {
@@ -394,7 +482,8 @@ public class LoaControls {
             tool("작게", () -> resize(-.012f));
             tool("크게", () -> resize(.012f));
             tool(selected != null && selected.off ? "보이기" : "숨기기", () -> {
-                if (selected != null && selected.type != LoaButton.SETTINGS) {
+                if (selected != null && selected.type != LoaButton.SETTINGS
+                        && selected.type != LoaButton.LOCK) {
                     remember();
                     selected.off = !selected.off;
                     save();
@@ -424,9 +513,9 @@ public class LoaControls {
                 prefs.edit().putBoolean("moveWithLeft", moveWithLeft).apply();
                 showToolbar();
             });
-            tool(swapEveryUse ? "교체: 쓸 때마다" : "교체: 쿨타임", () -> {
-                swapEveryUse = !swapEveryUse;
-                prefs.edit().putBoolean("swapEveryUse", swapEveryUse).apply();
+            tool(SWAP_NAMES[swapMode], () -> {
+                swapMode = (swapMode + 1) % SWAP_NAMES.length;
+                prefs.edit().putInt("swapMode", swapMode).apply();
                 showToolbar();
             });
             tool("마우스 숨김/표시", this::toggleCursor);
@@ -491,7 +580,7 @@ public class LoaControls {
     }
 
     void save() {
-        prefs.edit().putString(LAYOUT, layoutJson()).apply();
+        prefs.edit().putString(LAYOUT, layoutJson()).putInt(LAYOUT_VERSION, Layout.VERSION).apply();
         place();
     }
 
@@ -506,6 +595,35 @@ public class LoaControls {
             throw new IllegalStateException(e);
         }
         return all.toString();
+    }
+
+    private void loadLayout() {
+        String json = prefs.getString(LAYOUT, null);
+        applyLayout(json);
+        if (json == null || prefs.getInt(LAYOUT_VERSION, 1) >= Layout.VERSION) {
+            return;
+        }
+        Map<String, Layout.Spot> saved = new HashMap<>();
+        for (LoaButton b : buttons) {
+            // Buttons that are new in this version have no saved place
+            if (json.contains("\"" + b.id + "\"")) {
+                saved.put(b.id, new Layout.Spot(b.anchor, b.x, b.y, b.size, b.off));
+            }
+        }
+        if (saved.isEmpty()) {
+            return;
+        }
+        // Undo in the layout editor brings the old arrangement back
+        history.push(json);
+        Map<String, Layout.Spot> now = Layout.upgrade(saved);
+        for (LoaButton b : buttons) {
+            Layout.Spot p = now.get(b.id);
+            b.x = p.x;
+            b.y = p.y;
+            b.size = p.size;
+            b.off = p.off;
+        }
+        prefs.edit().putString(LAYOUT, layoutJson()).putInt(LAYOUT_VERSION, Layout.VERSION).apply();
     }
 
     /** Applies a saved layout, or the defaults when it is null. */
