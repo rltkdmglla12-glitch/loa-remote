@@ -39,7 +39,7 @@ import java.util.Map;
 /**
  * Touch controls drawn over the stream. One touch produces one key press; nothing is repeated
  * or pressed on its own. Skill pictures are copied out of the video frame that is already on
- * screen, and a skill button changes to its paired skill when its picture shows a cooldown.
+ * screen. Skill buttons change between the two skill rows only with the switch button.
  */
 public class LoaControls {
     /** Icon rectangles below are measured on a 1920x1080 game screen. */
@@ -68,13 +68,9 @@ public class LoaControls {
     private final View.OnLayoutChangeListener layoutListener;
 
     private boolean visible, buttonsOff, editing, stopped;
-    /** When a skill button changes to its paired skill. The switch button works in every mode. */
-    private static final int SWAP_COOLDOWN = 0, SWAP_EVERY_USE = 1, SWAP_BY_HAND = 2;
-    private static final String[] SWAP_NAMES = {"교체: 쿨타임", "교체: 쓸 때마다", "교체: 직접"};
     /** Touches this close to a button, as a fraction of the screen height, are taken as misses. */
     private static final float MISS_MARGIN = .045f;
-    private boolean aimOnRelease, moveWithLeft, touchLocked;
-    private int swapMode;
+    private boolean aimOnRelease, moveWithLeft, touchLocked, secondRow;
     private LoaButton selected;
 
     // Movement and aim
@@ -100,8 +96,6 @@ public class LoaControls {
         aimOnRelease = prefs.getBoolean("aimOnRelease", false);
         moveWithLeft = prefs.getBoolean("moveWithLeft", false);
         touchLocked = prefs.getBoolean("touchLocked", true);
-        swapMode = prefs.getInt("swapMode",
-                prefs.getBoolean("swapEveryUse", false) ? SWAP_EVERY_USE : SWAP_COOLDOWN);
 
         addDefaults();
         loadLayout();
@@ -185,28 +179,18 @@ public class LoaControls {
 
     /** Shows the other row of skills on all four skill buttons. Nothing is sent to the game. */
     void switchRow() {
-        boolean second = !mostlySecondRow();
+        secondRow = !secondRow;
         for (LoaButton b : buttons) {
-            b.showSecond(second);
+            b.swap();
         }
         showRow();
     }
 
-    private boolean mostlySecondRow() {
-        int second = 0;
-        for (LoaButton b : buttons) {
-            if (b.showsSecond()) {
-                second++;
-            }
-        }
-        return second > 2;
-    }
-
     /** The switch button is labelled with the row it will bring up. */
-    void showRow() {
+    private void showRow() {
         for (LoaButton b : buttons) {
             if (b.type == LoaButton.SWITCH) {
-                b.relabel(mostlySecondRow() ? "QWER" : "ASDF");
+                b.relabel(secondRow ? "QWER" : "ASDF");
             }
         }
     }
@@ -368,12 +352,10 @@ public class LoaControls {
         if (b.sentKey != 0) {
             key(b.sentKey, false);
             b.sentKey = 0;
-            swapAfterUse(b);
         } else if (usesRelease(b) && !cancelled) {
             final int vk = b.vk;
             key(vk, true);
             handler.postDelayed(() -> key(vk, false), TAP_MS);
-            swapAfterUse(b);
         }
         if (aiming == b) {
             aiming = null;
@@ -385,14 +367,6 @@ public class LoaControls {
                     }
                 }, TAP_MS);
             }
-        }
-    }
-
-    private void swapAfterUse(LoaButton b) {
-        // Without pictures there is no cooldown to see, so fall back to taking turns
-        if (swapMode == SWAP_EVERY_USE || (swapMode == SWAP_COOLDOWN && front == null)) {
-            b.swap();
-            showRow();
         }
     }
 
@@ -434,12 +408,10 @@ public class LoaControls {
                         back = front;
                         front = done;
                         for (LoaButton b : buttons) {
-                            b.watchCooldown(front, swapMode == SWAP_COOLDOWN && !editing);
                             if (b.hasMirror()) {
                                 b.invalidate();
                             }
                         }
-                        showRow();
                     }
                 }, handler);
             } catch (IllegalArgumentException e) {
@@ -511,11 +483,6 @@ public class LoaControls {
             tool(moveWithLeft ? "이동: 왼쪽 클릭" : "이동: 오른쪽 클릭", () -> {
                 moveWithLeft = !moveWithLeft;
                 prefs.edit().putBoolean("moveWithLeft", moveWithLeft).apply();
-                showToolbar();
-            });
-            tool(SWAP_NAMES[swapMode], () -> {
-                swapMode = (swapMode + 1) % SWAP_NAMES.length;
-                prefs.edit().putInt("swapMode", swapMode).apply();
                 showToolbar();
             });
             tool("마우스 숨김/표시", this::toggleCursor);

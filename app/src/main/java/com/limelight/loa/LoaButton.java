@@ -39,14 +39,11 @@ class LoaButton extends View {
     private Drawable icon;
 
     private String pairLabel;
-    private int pairVk, firstVk;
-    /** Chosen by hand while on cooldown: stay until that cooldown is over. */
-    private boolean pinned;
+    private int pairVk;
     private Rect pairMirror;
-    private CooldownWatch watch, pairWatch;
 
     private int pointer = -1;
-    private boolean held, dragged, onBadge;
+    private boolean held, dragged;
     private float downX, downY, startCx, startCy, knobX, knobY;
 
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -92,10 +89,7 @@ class LoaButton extends View {
 
     LoaButton pair(String label, int vk, int cx, int cy) {
         int side = mirror.width();
-        watch = new CooldownWatch();
-        pairWatch = new CooldownWatch();
         pairLabel = label;
-        firstVk = this.vk;
         pairVk = vk;
         pairMirror = new Rect(cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2);
         return this;
@@ -107,17 +101,6 @@ class LoaButton extends View {
 
     boolean isSkill() {
         return pairLabel != null || id.equals("awk") || id.equals("awake");
-    }
-
-    boolean showsSecond() {
-        return pairLabel != null && vk != firstVk;
-    }
-
-    void showSecond(boolean second) {
-        if (pairLabel != null && showsSecond() != second) {
-            swap();
-            pinned = true;
-        }
     }
 
     void relabel(String s) {
@@ -135,55 +118,12 @@ class LoaButton extends View {
         String l = label;
         int v = vk;
         Rect m = mirror;
-        CooldownWatch w = watch;
         key(pairLabel, pairVk);
         mirror = pairMirror;
         pairLabel = l;
         pairVk = v;
         pairMirror = m;
-        watch = pairWatch;
-        pairWatch = w;
-        pinned = false;
         invalidate();
-    }
-
-    /** Reads both skills' pictures and changes to the other skill once this one is on cooldown. */
-    void watchCooldown(Bitmap icons, boolean maySwap) {
-        if (pairLabel == null) {
-            return;
-        }
-        watch.update(brightness(icons, mirror));
-        pairWatch.update(brightness(icons, pairMirror));
-        if (!watch.isCooling()) {
-            pinned = false;
-        }
-        if (maySwap && !held && !pinned && watch.isCooling() && !pairWatch.isCooling()) {
-            swap();
-        }
-    }
-
-    /** Average brightness of each quarter, leaving out the key letter along the bottom. */
-    private float[] brightness(Bitmap icons, Rect r) {
-        float kx = icons.getWidth() / (float) LoaControls.BAR.width();
-        float ky = icons.getHeight() / (float) LoaControls.BAR.height();
-        int left = Math.round((r.left + r.width() * .1f - LoaControls.BAR.left) * kx);
-        int top = Math.round((r.top + r.height() * .1f - LoaControls.BAR.top) * ky);
-        int w = Math.round(r.width() * .8f * kx), h = Math.round(r.height() * .6f * ky);
-        int[] px = new int[w * h];
-        icons.getPixels(px, 0, w, left, top, w, h);
-        float[] sum = new float[CooldownWatch.QUARTERS];
-        int[] count = new int[CooldownWatch.QUARTERS];
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int p = px[y * w + x], q = (y * 2 < h ? 0 : 2) + (x * 2 < w ? 0 : 1);
-                sum[q] += Color.red(p) * .3f + Color.green(p) * .59f + Color.blue(p) * .11f;
-                count[q]++;
-            }
-        }
-        for (int q = 0; q < sum.length; q++) {
-            sum[q] /= Math.max(1, count[q]);
-        }
-        return sum;
     }
 
     void resetPlace() {
@@ -202,19 +142,13 @@ class LoaButton extends View {
         return getWidth() / VIEW_SCALE / 2;
     }
 
-    private boolean inBadge(float tx, float ty) {
-        float r = radius(), c = getWidth() / 2f;
-        return pairLabel != null && Math.hypot(tx - (c - r * .82f), ty - (c - r * .82f)) < r * .42f;
-    }
-
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
                 float c = getWidth() / 2f;
-                boolean badge = !controls.isEditing() && inBadge(e.getX(), e.getY());
-                if (!badge && Math.hypot(e.getX() - c, e.getY() - c) > radius() * 1.06f) {
+                if (Math.hypot(e.getX() - c, e.getY() - c) > radius() * 1.06f) {
                     // Outside the circle: let the touch reach the game
                     return false;
                 }
@@ -222,7 +156,6 @@ class LoaButton extends View {
                 downX = screenX(e, 0);
                 downY = screenY(e, 0);
                 dragged = false;
-                onBadge = badge;
                 begin(e.getX() - c, e.getY() - c);
                 return true;
             }
@@ -263,11 +196,6 @@ class LoaButton extends View {
             startCx = getLeft() + getWidth() / 2f;
             startCy = getTop() + getHeight() / 2f;
             controls.select(this);
-            return;
-        }
-        if (onBadge) {
-            showSecond(!showsSecond());
-            controls.showRow();
             return;
         }
         if (type == SETTINGS || type == LOCK) {
