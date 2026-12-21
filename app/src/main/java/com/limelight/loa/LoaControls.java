@@ -21,6 +21,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.limelight.BuildConfig;
 import com.limelight.LimeLog;
 import com.limelight.R;
 import com.limelight.nvstream.NvConnection;
@@ -41,7 +42,8 @@ import java.util.Set;
 
 /**
  * Touch controls drawn over the stream. One touch produces one key press; nothing is repeated
- * or pressed on its own, except that a skill marked as targeted is confirmed when the finger lifts. Skill pictures are copied out of the video frame that is already on
+ * or pressed on its own, except that a skill aimed by dragging, or marked as
+ * targeted, is pressed a second time to confirm it when the finger lifts. Skill pictures are copied out of the video frame that is already on
  * screen. Skill buttons change between the two skill rows only with the switch button.
  */
 public class LoaControls {
@@ -52,6 +54,8 @@ public class LoaControls {
     /** Where the player's character stands on screen. */
     private static final float HERO_X = 0.5f, HERO_Y = 0.47f;
     private static final float MOVE_REACH = 0.22f, AIM_MIN = 0.10f, AIM_MAX = 0.36f;
+    /** Shorter drags are taken as a finger slipping, not as aiming. */
+    private static final float AIM_CONFIRM = 0.27f;
     private static final int ICON_REFRESH_MS = 100;
     private static final int TAP_MS = 40;
     private static final String PREFS = "loa_controls", LAYOUT = "layout",
@@ -73,7 +77,7 @@ public class LoaControls {
     private boolean visible, buttonsOff, editing, stopped;
     /** Touches this close to a button, as a fraction of the screen height, are taken as misses. */
     private static final float MISS_MARGIN = .045f;
-    private boolean aimOnRelease, moveWithLeft, touchLocked, secondRow;
+    private boolean confirmDrag, moveWithLeft, touchLocked, secondRow;
     private LoaButton selected;
     /** Key codes of the skills that are aimed first and confirmed on release. */
     private final Set<String> targeted;
@@ -98,7 +102,7 @@ public class LoaControls {
         this.videoHeight = videoHeight;
         this.prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
 
-        aimOnRelease = prefs.getBoolean("aimOnRelease", false);
+        confirmDrag = prefs.getBoolean("confirmDrag", true);
         moveWithLeft = prefs.getBoolean("moveWithLeft", false);
         targeted = new HashSet<>(prefs.getStringSet("targeted", new HashSet<>()));
         touchLocked = prefs.getBoolean("touchLocked", true);
@@ -342,12 +346,13 @@ public class LoaControls {
         if (b.type == LoaButton.AIMED && aiming == null && !moving) {
             pointAt(facing, MOVE_REACH);
         }
+        b.aimed = false;
         if (isTargeted(b.vk)) {
             // The first press makes the game show the target area; release() confirms it
             b.targetKey = b.vk;
             b.targetTime = SystemClock.uptimeMillis();
             tap(b.vk, 0);
-        } else if (!usesRelease(b)) {
+        } else {
             b.sentKey = b.vk;
             key(b.sentKey, true);
         }
@@ -356,6 +361,7 @@ public class LoaControls {
     /** @param pull how far the finger was dragged, 0 to 1 */
     void aim(LoaButton b, double angle, float pull) {
         aiming = b;
+        b.aimed |= pull > AIM_CONFIRM;
         pointAt(angle, AIM_MIN + (AIM_MAX - AIM_MIN) * pull);
     }
 
@@ -370,9 +376,11 @@ public class LoaControls {
             b.targetKey = 0;
         } else if (b.sentKey != 0) {
             key(b.sentKey, false);
+            if (confirmDrag && b.aimed && b.isSkill() && !cancelled) {
+                wait = TAP_MS;
+                tap(b.sentKey, wait);
+            }
             b.sentKey = 0;
-        } else if (usesRelease(b) && !cancelled) {
-            tap(b.vk, 0);
         }
         if (aiming == b) {
             // Let the key press land where it was aimed before the stick takes the cursor back
@@ -413,10 +421,6 @@ public class LoaControls {
 
     private void targetTool(String label, int vk) {
         tool(label + (isTargeted(vk) ? " 타겟: 켜짐" : " 타겟: 꺼짐"), () -> toggleTargeted(vk));
-    }
-
-    private boolean usesRelease(LoaButton b) {
-        return aimOnRelease && b.isSkill();
     }
 
     private void releaseAll() {
@@ -526,9 +530,9 @@ public class LoaControls {
             });
             tool("완료", this::closeToolbar);
         } else {
-            tool(aimOnRelease ? "스킬: 조준 후 떼기" : "스킬: 누르는 즉시", () -> {
-                aimOnRelease = !aimOnRelease;
-                prefs.edit().putBoolean("aimOnRelease", aimOnRelease).apply();
+            tool(confirmDrag ? "드래그 후 떼면: 시전" : "드래그 후 떼면: 그대로", () -> {
+                confirmDrag = !confirmDrag;
+                prefs.edit().putBoolean("confirmDrag", confirmDrag).apply();
                 showToolbar();
             });
             tool(moveWithLeft ? "이동: 왼쪽 클릭" : "이동: 오른쪽 클릭", () -> {
@@ -543,7 +547,7 @@ public class LoaControls {
                 showToolbar();
             });
             tool("버튼 끄기", () -> setButtonsOff(true));
-            tool("닫기", this::closeToolbar);
+            tool("닫기 (v" + BuildConfig.VERSION_NAME + ")", this::closeToolbar);
         }
         toolbar.setVisibility(View.VISIBLE);
         toolbarScroll.bringToFront();

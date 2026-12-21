@@ -42,7 +42,7 @@ public class Updater {
     private static final String LATEST =
             "https://api.github.com/repos/" + BuildConfig.UPDATE_REPO + "/releases/latest";
     private static final String STATUS_ACTION = BuildConfig.APPLICATION_ID + ".UPDATE_STATUS";
-    private static final long CHECK_EVERY_MS = 30 * 60 * 1000;
+    private static final long CHECK_EVERY_MS = 60 * 1000;
 
     private static class Release {
         String version, notes, url, sha256;

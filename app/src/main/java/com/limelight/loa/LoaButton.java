@@ -38,6 +38,8 @@ class LoaButton extends View {
     /** The targeted skill waiting to be confirmed, or 0, and when it was first pressed. */
     int targetKey;
     long targetTime;
+    /** Whether this touch has been dragged far enough to aim. */
+    boolean aimed;
     private Rect mirror;
     private Drawable icon;
 
