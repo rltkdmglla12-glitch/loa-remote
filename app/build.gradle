@@ -93,6 +93,16 @@ tasks.configureEach { task ->
     }
 }
 
+// The signing key lives outside the source tree. Without it, release builds are left unsigned.
+def signingFile = rootProject.file('../keys/keystore.properties')
+def signingProps = new Properties()
+if (signingFile.exists()) {
+    signingFile.withInputStream { signingProps.load(it) }
+}
+
+// Raise this for every release. The tag on GitHub is the same number with a "v" in front.
+def loaVersion = '1.0.1'
+
 android {
     ndkVersion "30.0.16248370"
 
@@ -104,11 +114,15 @@ android {
         minSdk 21
         targetSdk 36
 
-        versionName "12.2"
-        versionCode = 315
+        versionName loaVersion
+        versionCode = loaVersion.tokenize('.').inject(0) { total, part -> total * 100 + part.toInteger() }
+        buildConfigField "String", "UPDATE_REPO", '"rltkdmglla12-glitch/loa-remote"'
 
         // Generate native debug symbols to allow Google Play to symbolicate our native crashes
         ndk.debugSymbolLevel = 'FULL'
+
+        // Phones only: keeps the build small and quick
+        ndk.abiFilters 'arm64-v8a'
     }
 
     flavorDimensions.add("root")
@@ -142,7 +156,7 @@ android {
                 }
             }
 
-            applicationId "com.limelight"
+            applicationId "com.loaremote.client"
             dimension "root"
             buildConfigField "boolean", "ROOT_BUILD", "false"
         }
@@ -174,10 +188,21 @@ android {
         }
     }
 
+    signingConfigs {
+        if (signingFile.exists()) {
+            loa {
+                storeFile file(signingProps['storeFile'])
+                storePassword signingProps['storePassword']
+                keyAlias signingProps['keyAlias']
+                keyPassword signingProps['storePassword']
+            }
+        }
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix ".debug"
-            resValue "string", "app_label", "Moonlight (Debug)"
+            resValue "string", "app_label", "LOA 리모트"
             resValue "string", "app_label_root", "Moonlight (Root Debug)"
         }
         release {
@@ -212,7 +237,10 @@ android {
             //
             // TL;DR: Leave the following line alone!
             applicationIdSuffix ".unofficial"
-            resValue "string", "app_label", "Moonlight"
+            resValue "string", "app_label", "LOA 리모트"
+            if (signingFile.exists()) {
+                signingConfig signingConfigs.loa
+            }
             resValue "string", "app_label_root", "Moonlight (Root)"
 
             minifyEnabled true

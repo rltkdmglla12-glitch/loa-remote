@@ -1,0 +1,552 @@
+package com.limelight.loa;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import com.limelight.LimeLog;
+import com.limelight.R;
+import com.limelight.nvstream.NvConnection;
+import com.limelight.nvstream.input.KeyboardPacket;
+import com.limelight.nvstream.input.MouseButtonPacket;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Touch controls drawn over the stream. One touch produces one key press; nothing is repeated
+ * or pressed on its own. Skill pictures are copied out of the video frame that is already on
+ * screen, and a skill button changes to its paired skill when its picture shows a cooldown.
+ */
+public class LoaControls {
+    /** Icon rectangles below are measured on a 1920x1080 game screen. */
+    static final int REF_W = 1920, REF_H = 1080;
+    /** The part of the screen that holds every icon we show. */
+    static final Rect BAR = new Rect(612, 974, 1220, 1074);
+    /** Where the player's character stands on screen. */
+    private static final float HERO_X = 0.5f, HERO_Y = 0.47f;
+    private static final float MOVE_REACH = 0.22f, AIM_MIN = 0.10f, AIM_MAX = 0.36f;
+    private static final int ICON_REFRESH_MS = 100;
+    private static final int TAP_MS = 40;
+    private static final String PREFS = "loa_controls", LAYOUT = "layout";
+
+    private final Context context;
+    private final NvConnection conn;
+    private final FrameLayout parent;
+    private final SurfaceView stream;
+    private final int videoWidth, videoHeight;
+    private final SharedPreferences prefs;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final List<LoaButton> buttons = new ArrayList<>();
+    private final ArrayDeque<String> history = new ArrayDeque<>();
+    private final LinearLayout toolbar;
+    private final View.OnLayoutChangeListener layoutListener;
+
+    private boolean visible, buttonsOff, editing, stopped;
+    private boolean aimOnRelease, moveWithLeft, swapEveryUse;
+    private LoaButton selected;
+
+    // Movement and aim
+    private double facing = -Math.PI / 2;
+    private boolean moving;
+    private byte heldMoveButton;
+    private LoaButton aiming;
+
+    // Icon mirror. PixelCopy writes into "back"; the buttons draw "front".
+    private Bitmap front, back;
+    private boolean copying;
+
+    public LoaControls(Context context, NvConnection conn, FrameLayout parent, SurfaceView stream,
+                       int videoWidth, int videoHeight) {
+        this.context = context;
+        this.conn = conn;
+        this.parent = parent;
+        this.stream = stream;
+        this.videoWidth = videoWidth;
+        this.videoHeight = videoHeight;
+        this.prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+
+        aimOnRelease = prefs.getBoolean("aimOnRelease", false);
+        moveWithLeft = prefs.getBoolean("moveWithLeft", false);
+        swapEveryUse = prefs.getBoolean("swapEveryUse", false);
+
+        addDefaults();
+        applyLayout(prefs.getString(LAYOUT, null));
+        for (LoaButton b : buttons) {
+            parent.addView(b, new FrameLayout.LayoutParams(1, 1));
+        }
+
+        toolbar = new LinearLayout(context);
+        toolbar.setOrientation(LinearLayout.HORIZONTAL);
+        toolbar.setVisibility(View.GONE);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = dp(6);
+        parent.addView(toolbar, lp);
+
+        layoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol || b - t != ob - ot) {
+                handler.post(this::place);
+            }
+        };
+        parent.addOnLayoutChangeListener(layoutListener);
+        place();
+    }
+
+    // ---- Buttons ---------------------------------------------------------------------------
+
+    private void addDefaults() {
+        add(new LoaButton(this, "stick", LoaButton.STICK, 'l', .33f, .72f, .32f, 0xFFFFFFFF));
+        add(new LoaButton(this, "atk", LoaButton.AIMED, 'r', .30f, .78f, .22f, 0xFFC9A25A)
+                .key("C", 0x43).icon(R.drawable.loa_atk));
+
+        String[] pairs = {"QA", "WS", "ED", "RF"};
+        int[] topX = {705, 752, 799, 846}, bottomX = {727, 773, 820, 868};
+        for (int i = 0; i < 4; i++) {
+            double a = Math.toRadians(213 - 46 * i);
+            add(new LoaButton(this, "s" + (i + 1), LoaButton.AIMED, 'r',
+                    (float) (.30 - .205 * Math.cos(a)), (float) (.78 - .205 * Math.sin(a)), .15f, 0xFFE6D3A3)
+                    .key(pairs[i].substring(0, 1), pairs[i].charAt(0)).mirror(topX[i], 1001, 42)
+                    .pair(pairs[i].substring(1), pairs[i].charAt(1), bottomX[i], 1047));
+        }
+
+        add(new LoaButton(this, "dodge", LoaButton.AIMED, 'r', .13f, .89f, .125f, 0xFF8FA3B5)
+                .key("Space", 0x20).icon(R.drawable.loa_dodge));
+        add(new LoaButton(this, "act", LoaButton.KEY, 'r', .11f, .69f, .11f, 0xFF8FA3B5)
+                .key("G", 0x47).icon(R.drawable.loa_act));
+        add(new LoaButton(this, "awk", LoaButton.AIMED, 'r', .11f, .45f, .15f, 0xFFA45CFF)
+                .key("V", 0x56).mirror(640, 1024, 44));
+
+        int[] angles = {177, 157, 137, 197}, itemX = {1051, 1097, 1144, 1191};
+        for (int i = 0; i < 4; i++) {
+            double a = Math.toRadians(angles[i]);
+            add(new LoaButton(this, "i" + (i + 1), LoaButton.ITEM, 'r',
+                    (float) (.30 - .345 * Math.cos(a)), (float) (.78 - .345 * Math.sin(a)), .105f, 0xFFE6D3A3)
+                    .key("" + (i + 1), '1' + i).mirror(itemX[i], 1047, 42));
+        }
+
+        add(new LoaButton(this, "z", LoaButton.KEY, 'c', -.36f, .80f, .10f, 0xFFFFB03C)
+                .key("Z", 0x5A).icon(R.drawable.loa_z));
+        add(new LoaButton(this, "x", LoaButton.KEY, 'c', .14f, .80f, .10f, 0xFFFFB03C)
+                .key("X", 0x58).icon(R.drawable.loa_x));
+        add(new LoaButton(this, "bag", LoaButton.KEY, 'l', .10f, .10f, .11f, 0xFFB4C6C3)
+                .key("I", 0x49).icon(R.drawable.loa_bag));
+        add(new LoaButton(this, "esc", LoaButton.KEY, 'l', .24f, .10f, .11f, 0xFFB4C6C3)
+                .key("Esc", 0x1B).icon(R.drawable.loa_esc));
+        add(new LoaButton(this, "chat", LoaButton.KEY, 'l', .10f, .92f, .10f, 0xFFB4C6C3)
+                .key("Enter", 0x0D).icon(R.drawable.loa_chat));
+        LoaButton map = new LoaButton(this, "map", LoaButton.KEY, 'l', .52f, .10f, .11f, 0xFFB4C6C3)
+                .key("M", 0x4D).icon(R.drawable.loa_map);
+        map.off = true;
+        add(map);
+        add(new LoaButton(this, "set", LoaButton.SETTINGS, 'l', .38f, .10f, .11f, 0xFF4FE0CF)
+                .icon(R.drawable.loa_set));
+    }
+
+    private void add(LoaButton b) {
+        buttons.add(b);
+    }
+
+    /** Positions are fractions of the screen height, measured from the button's own edge. */
+    float centerX(LoaButton b) {
+        float h = parent.getHeight(), w = parent.getWidth();
+        return b.anchor == 'l' ? b.x * h : b.anchor == 'r' ? w - b.x * h : w / 2 + b.x * h;
+    }
+
+    private void place() {
+        int h = parent.getHeight();
+        if (h == 0) {
+            return;
+        }
+        for (LoaButton b : buttons) {
+            int size = Math.round(b.size * h * LoaButton.VIEW_SCALE);
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) b.getLayoutParams();
+            lp.width = lp.height = size;
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.leftMargin = Math.round(centerX(b) - size / 2f);
+            lp.topMargin = Math.round(b.y * h - size / 2f);
+            // Buttons near an edge may extend past it
+            lp.rightMargin = lp.bottomMargin = -size;
+            b.setLayoutParams(lp);
+            boolean show = visible && (b.type == LoaButton.SETTINGS || !buttonsOff) && (!b.off || editing);
+            b.setVisibility(show ? View.VISIBLE : View.GONE);
+            b.setAlpha(b.off ? .35f : 1f);
+            b.invalidate();
+        }
+    }
+
+    boolean isEditing() {
+        return editing;
+    }
+
+    boolean isSelected(LoaButton b) {
+        return editing && b == selected;
+    }
+
+    Bitmap icons() {
+        return front;
+    }
+
+    // ---- Input -----------------------------------------------------------------------------
+
+    private void key(int vk, boolean down) {
+        conn.sendKeyboardInput((short) (0x8000 | vk),
+                down ? KeyboardPacket.KEY_DOWN : KeyboardPacket.KEY_UP, (byte) 0, (byte) 0);
+    }
+
+    private void pointAt(double angle, float reach) {
+        int x = Math.round(HERO_X * REF_W + (float) Math.cos(angle) * reach * REF_H);
+        int y = Math.round(HERO_Y * REF_H + (float) Math.sin(angle) * reach * REF_H);
+        conn.sendMousePosition((short) Math.max(0, Math.min(REF_W - 1, x)),
+                (short) Math.max(0, Math.min(REF_H - 1, y)), (short) REF_W, (short) REF_H);
+    }
+
+    void move(double angle) {
+        facing = angle;
+        if (aiming == null) {
+            pointAt(angle, MOVE_REACH);
+        }
+        if (!moving) {
+            moving = true;
+            heldMoveButton = moveWithLeft ? MouseButtonPacket.BUTTON_LEFT : MouseButtonPacket.BUTTON_RIGHT;
+            conn.sendMouseButtonDown(heldMoveButton);
+        }
+    }
+
+    void stopMoving() {
+        if (moving) {
+            moving = false;
+            conn.sendMouseButtonUp(heldMoveButton);
+        }
+    }
+
+    void press(LoaButton b) {
+        if (b.type == LoaButton.AIMED && aiming == null && !moving) {
+            pointAt(facing, MOVE_REACH);
+        }
+        if (!usesRelease(b)) {
+            b.sentKey = b.vk;
+            key(b.sentKey, true);
+        }
+    }
+
+    /** @param pull how far the finger was dragged, 0 to 1 */
+    void aim(LoaButton b, double angle, float pull) {
+        aiming = b;
+        pointAt(angle, AIM_MIN + (AIM_MAX - AIM_MIN) * pull);
+    }
+
+    void release(LoaButton b, boolean cancelled) {
+        if (b.sentKey != 0) {
+            key(b.sentKey, false);
+            b.sentKey = 0;
+            swapAfterUse(b);
+        } else if (usesRelease(b) && !cancelled) {
+            final int vk = b.vk;
+            key(vk, true);
+            handler.postDelayed(() -> key(vk, false), TAP_MS);
+            swapAfterUse(b);
+        }
+        if (aiming == b) {
+            aiming = null;
+            if (moving) {
+                // Let the aimed key press land before the cursor returns to the walking direction
+                handler.postDelayed(() -> {
+                    if (moving && aiming == null) {
+                        pointAt(facing, MOVE_REACH);
+                    }
+                }, TAP_MS);
+            }
+        }
+    }
+
+    private void swapAfterUse(LoaButton b) {
+        // Without pictures there is no cooldown to see, so fall back to taking turns
+        if (swapEveryUse || front == null) {
+            b.swap();
+        }
+    }
+
+    private boolean usesRelease(LoaButton b) {
+        return aimOnRelease && b.isSkill();
+    }
+
+    private void releaseAll() {
+        for (LoaButton b : buttons) {
+            b.cancelTouch();
+        }
+        stopMoving();
+        aiming = null;
+    }
+
+    // ---- Skill pictures --------------------------------------------------------------------
+
+    private final Runnable copyIcons = new Runnable() {
+        @Override
+        public void run() {
+            if (!visible || buttonsOff || stopped || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+                return;
+            }
+            handler.postDelayed(this, ICON_REFRESH_MS);
+            if (copying || !stream.getHolder().getSurface().isValid()) {
+                return;
+            }
+            Rect src = new Rect(BAR.left * videoWidth / REF_W, BAR.top * videoHeight / REF_H,
+                    BAR.right * videoWidth / REF_W, BAR.bottom * videoHeight / REF_H);
+            if (back == null) {
+                back = Bitmap.createBitmap(src.width(), src.height(), Bitmap.Config.ARGB_8888);
+            }
+            copying = true;
+            try {
+                PixelCopy.request(stream, src, back, result -> {
+                    copying = false;
+                    if (result == PixelCopy.SUCCESS && !stopped) {
+                        Bitmap done = back;
+                        back = front;
+                        front = done;
+                        for (LoaButton b : buttons) {
+                            b.watchCooldown(front, !swapEveryUse && !editing);
+                            if (b.hasMirror()) {
+                                b.invalidate();
+                            }
+                        }
+                    }
+                }, handler);
+            } catch (IllegalArgumentException e) {
+                // The surface went away between the check and the request
+                copying = false;
+                LimeLog.warning("Skill picture copy failed: " + e.getMessage());
+            }
+        }
+    };
+
+    // ---- Settings and layout editing -------------------------------------------------------
+
+    void toggleSettings() {
+        if (buttonsOff) {
+            setButtonsOff(false);
+        } else if (toolbar.getVisibility() == View.VISIBLE) {
+            closeToolbar();
+        } else {
+            showToolbar();
+        }
+    }
+
+    private void closeToolbar() {
+        editing = false;
+        selected = null;
+        toolbar.setVisibility(View.GONE);
+        place();
+    }
+
+    private void setButtonsOff(boolean off) {
+        releaseAll();
+        buttonsOff = off;
+        closeToolbar();
+        restartIcons();
+    }
+
+    private void showToolbar() {
+        toolbar.removeAllViews();
+        if (editing) {
+            tool("작게", () -> resize(-.012f));
+            tool("크게", () -> resize(.012f));
+            tool(selected != null && selected.off ? "보이기" : "숨기기", () -> {
+                if (selected != null && selected.type != LoaButton.SETTINGS) {
+                    remember();
+                    selected.off = !selected.off;
+                    save();
+                    showToolbar();
+                }
+            });
+            tool("되돌리기", () -> {
+                if (!history.isEmpty()) {
+                    applyLayout(history.pop());
+                    save();
+                }
+            });
+            tool("초기화", () -> {
+                remember();
+                applyLayout(null);
+                save();
+            });
+            tool("완료", this::closeToolbar);
+        } else {
+            tool(aimOnRelease ? "스킬: 조준 후 떼기" : "스킬: 누르는 즉시", () -> {
+                aimOnRelease = !aimOnRelease;
+                prefs.edit().putBoolean("aimOnRelease", aimOnRelease).apply();
+                showToolbar();
+            });
+            tool(moveWithLeft ? "이동: 왼쪽 클릭" : "이동: 오른쪽 클릭", () -> {
+                moveWithLeft = !moveWithLeft;
+                prefs.edit().putBoolean("moveWithLeft", moveWithLeft).apply();
+                showToolbar();
+            });
+            tool(swapEveryUse ? "교체: 쓸 때마다" : "교체: 쿨타임", () -> {
+                swapEveryUse = !swapEveryUse;
+                prefs.edit().putBoolean("swapEveryUse", swapEveryUse).apply();
+                showToolbar();
+            });
+            tool("배치 편집", () -> {
+                releaseAll();
+                editing = true;
+                showToolbar();
+            });
+            tool("버튼 끄기", () -> setButtonsOff(true));
+            tool("닫기", this::closeToolbar);
+        }
+        toolbar.setVisibility(View.VISIBLE);
+        toolbar.bringToFront();
+        place();
+    }
+
+    private void tool(String label, Runnable action) {
+        TextView t = new TextView(context);
+        t.setText(label);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(14);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(dp(44));
+        t.setMinWidth(dp(48));
+        t.setPadding(dp(12), 0, dp(12), 0);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF021383B);
+        bg.setCornerRadius(dp(10));
+        t.setBackground(bg);
+        t.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(3), 0, dp(3), 0);
+        toolbar.addView(t, lp);
+    }
+
+    void select(LoaButton b) {
+        selected = b;
+        showToolbar();
+    }
+
+    /** Saves the layout so the next change can be undone. */
+    void remember() {
+        history.push(layoutJson());
+    }
+
+    void dragTo(LoaButton b, float cx, float cy) {
+        float h = parent.getHeight(), w = parent.getWidth(), r = b.size * h / 2;
+        cx = Math.max(r, Math.min(w - r, cx));
+        cy = Math.max(r, Math.min(h - r, cy));
+        b.x = b.anchor == 'l' ? cx / h : b.anchor == 'r' ? (w - cx) / h : (cx - w / 2) / h;
+        b.y = cy / h;
+        place();
+    }
+
+    private void resize(float by) {
+        if (selected != null) {
+            remember();
+            selected.size = Math.max(.08f, Math.min(.55f, selected.size + by));
+            save();
+        }
+    }
+
+    void save() {
+        prefs.edit().putString(LAYOUT, layoutJson()).apply();
+        place();
+    }
+
+    private String layoutJson() {
+        JSONArray all = new JSONArray();
+        try {
+            for (LoaButton b : buttons) {
+                all.put(new JSONObject().put("id", b.id).put("x", b.x).put("y", b.y)
+                        .put("s", b.size).put("off", b.off));
+            }
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        return all.toString();
+    }
+
+    /** Applies a saved layout, or the defaults when it is null. */
+    private void applyLayout(String json) {
+        for (LoaButton b : buttons) {
+            b.resetPlace();
+        }
+        if (json == null) {
+            return;
+        }
+        try {
+            JSONArray all = new JSONArray(json);
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject o = all.getJSONObject(i);
+                for (LoaButton b : buttons) {
+                    if (b.id.equals(o.getString("id"))) {
+                        b.x = (float) o.getDouble("x");
+                        b.y = (float) o.getDouble("y");
+                        b.size = (float) o.getDouble("s");
+                        b.off = o.getBoolean("off");
+                    }
+                }
+            }
+        } catch (JSONException e) {
+            LimeLog.warning("Ignoring unreadable control layout: " + e.getMessage());
+            for (LoaButton b : buttons) {
+                b.resetPlace();
+            }
+        }
+    }
+
+    // ---- Lifecycle -------------------------------------------------------------------------
+
+    private void restartIcons() {
+        handler.removeCallbacks(copyIcons);
+        handler.post(copyIcons);
+    }
+
+    public void show() {
+        visible = true;
+        place();
+        restartIcons();
+    }
+
+    public void hide() {
+        releaseAll();
+        visible = false;
+        closeToolbar();
+    }
+
+    public void stop() {
+        if (stopped) {
+            return;
+        }
+        hide();
+        stopped = true;
+        handler.removeCallbacks(copyIcons);
+        parent.removeOnLayoutChangeListener(layoutListener);
+    }
+
+    int dp(int v) {
+        return Math.round(v * context.getResources().getDisplayMetrics().density);
+    }
+
+    Context context() {
+        return context;
+    }
+}

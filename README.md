@@ -1,35 +1,33 @@
-# Moonlight Android
+# LOA 리모트
 
-[![CI](https://github.com/moonlight-stream/moonlight-android/actions/workflows/ci.yml/badge.svg)](https://github.com/moonlight-stream/moonlight-android/actions/workflows/ci.yml)
-[![Translation Status](https://hosted.weblate.org/widgets/moonlight/-/moonlight-android/svg-badge.svg)](https://hosted.weblate.org/projects/moonlight/moonlight-android/)
+PC에서 실행 중인 게임을 안드로이드 폰으로 스트리밍하면서 터치 버튼으로 조작하는 앱입니다.
+[Moonlight for Android](https://github.com/moonlight-stream/moonlight-android) 12.2를 수정해 만들었습니다.
+Moonlight 및 게임 제작사와는 관계없는 비공식 개인 프로젝트입니다.
 
-[Moonlight for Android](https://moonlight-stream.org) is an open source client for NVIDIA GameStream and [Sunshine](https://github.com/LizardByte/Sunshine).
+## 추가한 기능
 
-Moonlight for Android will allow you to stream your full collection of games from your Windows PC to your Android device,
-whether in your own home or over the internet.
+- 이동 스틱, 공격, 회피, 아이템 버튼
+- 한 칸에 스킬 두 개를 담고, 쿨타임이 돌면 짝 스킬로 바뀌는 스킬 버튼
+- 받은 영상에서 잘라 보여주는 실제 스킬 그림
+- 버튼 위치와 크기 편집
+- GitHub Releases를 통한 앱 안 업데이트
 
-Moonlight also has a [PC client](https://github.com/moonlight-stream/moonlight-qt) and [iOS/tvOS client](https://github.com/moonlight-stream/moonlight-ios).
+터치 한 번에 키 하나만 입력하며, 자동 반복이나 매크로 기능은 없습니다.
 
-You can follow development on our [Discord server](https://moonlight-stream.org/discord) and help translate Moonlight into your language on [Weblate](https://hosted.weblate.org/projects/moonlight/moonlight-android/).
+## 필요한 것
 
-## Downloads
-* [Google Play Store](https://play.google.com/store/apps/details?id=com.limelight)
-* [Amazon App Store](https://www.amazon.com/gp/product/B00JK4MFN2)
-* [F-Droid](https://f-droid.org/packages/com.limelight)
-* [APK](https://github.com/moonlight-stream/moonlight-android/releases)
+- PC: [Sunshine](https://github.com/LizardByte/Sunshine), 16:9 화면
+- 폰: 안드로이드, arm64
 
-## Building
-* Install Android Studio and the Android NDK
-* Run ‘git submodule update --init --recursive’ from within moonlight-android/
-* In moonlight-android/, create a file called ‘local.properties’. Add an ‘ndk.dir=’ property to the local.properties file and set it equal to your NDK directory.
-* Build the APK using Android Studio or gradle (prebuilt native dependencies are downloaded automatically by Gradle during the build)
+## 빌드
 
-## Authors
+1. JDK 21과 Android SDK, NDK를 설치합니다.
+2. `git submodule update --init --recursive`
+3. `gradlew assembleNonRootDebug`
 
-* [Cameron Gutman](https://github.com/cgutman)  
-* [Diego Waxemberg](https://github.com/dwaxemberg)  
-* [Aaron Neyer](https://github.com/Aaronneyer)  
-* [Andrew Hennessy](https://github.com/yetanothername)
+추가한 코드는 `app/src/main/java/com/limelight/loa`에 있습니다.
 
-Moonlight is the work of students at [Case Western](http://case.edu) and was
-started as a project at [MHacks](http://mhacks.org).
+## 라이선스
+
+원작과 같은 GPL-3.0입니다. [LICENSE.txt](LICENSE.txt)를 참고하세요.
+원작자: Cameron Gutman, Diego Waxemberg, Aaron Neyer, Andrew Hennessy와 Moonlight 기여자들.

@@ -17,6 +17,7 @@ import com.limelight.binding.video.CrashListener;
 import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.MediaCodecHelper;
 import com.limelight.binding.video.PerfOverlayListener;
+import com.limelight.loa.LoaControls;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.NvConnectionListener;
 import com.limelight.nvstream.StreamConfiguration;
@@ -113,6 +114,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private ControllerHandler controllerHandler;
     private KeyboardTranslator keyboardTranslator;
     private VirtualController virtualController;
+    private LoaControls loaControls;
 
     private PreferenceConfiguration prefConfig;
     private SharedPreferences tombstonePrefs;
@@ -514,6 +516,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             virtualController.show();
         }
 
+        loaControls = new LoaControls(this, conn, (FrameLayout)streamView.getParent(), streamView,
+                prefConfig.width, prefConfig.height);
+        loaControls.show();
+
         if (prefConfig.usbDriver) {
             // Start the USB driver
             bindService(new Intent(this, UsbDriverService.class),
@@ -697,6 +703,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
             if (virtualController != null) {
                 virtualController.hide();
             }
+            if (loaControls != null) {
+                loaControls.hide();
+            }
 
             performanceOverlayView.setVisibility(View.GONE);
             notificationOverlayView.setVisibility(View.GONE);
@@ -716,6 +725,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
             if (virtualController != null) {
                 virtualController.show();
+            }
+            if (loaControls != null) {
+                loaControls.show();
             }
 
             if (prefConfig.enablePerfOverlay) {
@@ -1109,6 +1121,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
 
         if (virtualController != null) {
             virtualController.hide();
+        }
+        if (loaControls != null) {
+            loaControls.stop();
         }
 
         if (conn != null) {
