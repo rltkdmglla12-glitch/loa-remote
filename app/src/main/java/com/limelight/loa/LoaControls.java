@@ -14,6 +14,7 @@ import android.view.PixelCopy;
 import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -58,6 +59,7 @@ public class LoaControls {
     private final List<LoaButton> buttons = new ArrayList<>();
     private final ArrayDeque<String> history = new ArrayDeque<>();
     private final LinearLayout toolbar;
+    private final HorizontalScrollView toolbarScroll;
     private final View.OnLayoutChangeListener layoutListener;
 
     private boolean visible, buttonsOff, editing, stopped;
@@ -101,7 +103,11 @@ public class LoaControls {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         lp.topMargin = dp(6);
-        parent.addView(toolbar, lp);
+        // Narrow phones can swipe to the last buttons
+        toolbarScroll = new HorizontalScrollView(context);
+        toolbarScroll.setHorizontalScrollBarEnabled(false);
+        toolbarScroll.addView(toolbar);
+        parent.addView(toolbarScroll, lp);
 
         layoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol || b - t != ob - ot) {
@@ -211,6 +217,23 @@ public class LoaControls {
     private void key(int vk, boolean down) {
         conn.sendKeyboardInput((short) (0x8000 | vk),
                 down ? KeyboardPacket.KEY_DOWN : KeyboardPacket.KEY_UP, (byte) 0, (byte) 0);
+    }
+
+    /**
+     * Asks Sunshine to leave the mouse pointer out of the video, or to put it back. Sunshine only
+     * offers this as a toggle, and remembers it until it restarts.
+     */
+    private void toggleCursor() {
+        releaseAll();
+        int[] modifiers = {0xA2, 0xA4, 0xA0}; // Ctrl, Alt, Shift
+        for (int vk : modifiers) {
+            key(vk, true);
+        }
+        key('N', true);
+        key('N', false);
+        for (int i = modifiers.length - 1; i >= 0; i--) {
+            key(modifiers[i], false);
+        }
     }
 
     private void pointAt(double angle, float reach) {
@@ -406,6 +429,7 @@ public class LoaControls {
                 prefs.edit().putBoolean("swapEveryUse", swapEveryUse).apply();
                 showToolbar();
             });
+            tool("마우스 숨김/표시", this::toggleCursor);
             tool("배치 편집", () -> {
                 releaseAll();
                 editing = true;
@@ -415,7 +439,7 @@ public class LoaControls {
             tool("닫기", this::closeToolbar);
         }
         toolbar.setVisibility(View.VISIBLE);
-        toolbar.bringToFront();
+        toolbarScroll.bringToFront();
         place();
     }
 
@@ -423,11 +447,11 @@ public class LoaControls {
         TextView t = new TextView(context);
         t.setText(label);
         t.setTextColor(Color.WHITE);
-        t.setTextSize(14);
+        t.setTextSize(13);
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(44));
         t.setMinWidth(dp(48));
-        t.setPadding(dp(12), 0, dp(12), 0);
+        t.setPadding(dp(10), 0, dp(10), 0);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0xF021383B);
         bg.setCornerRadius(dp(10));
