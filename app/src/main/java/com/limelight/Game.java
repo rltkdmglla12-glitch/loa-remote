@@ -18,6 +18,7 @@ import com.limelight.binding.video.MediaCodecDecoderRenderer;
 import com.limelight.binding.video.MediaCodecHelper;
 import com.limelight.binding.video.PerfOverlayListener;
 import com.limelight.loa.LoaControls;
+import com.limelight.loa.QualityPrompt;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.NvConnectionListener;
 import com.limelight.nvstream.StreamConfiguration;
@@ -49,6 +50,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
+import android.preference.PreferenceManager;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -115,6 +117,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     private KeyboardTranslator keyboardTranslator;
     private VirtualController virtualController;
     private LoaControls loaControls;
+    private QualityPrompt qualityPrompt;
+    /** Set when the player asked to reconnect at a lower bitrate. */
+    private boolean reconnecting;
 
     private PreferenceConfiguration prefConfig;
     private SharedPreferences tombstonePrefs;
@@ -519,6 +524,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         loaControls = new LoaControls(this, conn, (FrameLayout)streamView.getParent(), streamView,
                 prefConfig.width, prefConfig.height);
         loaControls.show();
+        qualityPrompt = new QualityPrompt(this, (FrameLayout)streamView.getParent(), prefConfig.bitrate,
+                kbps -> {
+                    // Same key as PreferenceConfiguration.BITRATE_PREF_STRING; the new value also
+                    // shows in settings, where it can be raised again
+                    PreferenceManager.getDefaultSharedPreferences(this).edit()
+                            .putInt("seekbar_bitrate_kbps", kbps).commit();
+                    reconnecting = true;
+                    finish();
+                });
 
         if (prefConfig.usbDriver) {
             // Start the USB driver
@@ -1073,6 +1087,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
     protected void onDestroy() {
         super.onDestroy();
 
+        if (reconnecting) {
+            // moonlight-common waits for the old stream to finish stopping before the new one starts
+            Intent again = new Intent(getIntent()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getApplicationContext().startActivity(again);
+        }
+
         if (controllerHandler != null) {
             controllerHandler.destroy();
         }
@@ -1124,6 +1144,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         }
         if (loaControls != null) {
             loaControls.stop();
+        }
+        if (qualityPrompt != null) {
+            qualityPrompt.stop();
         }
 
         if (conn != null) {
@@ -2424,6 +2447,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (qualityPrompt != null) {
+                    qualityPrompt.report(connectionStatus == MoonBridge.CONN_STATUS_POOR);
+                }
+
                 if (prefConfig.disableWarnings) {
                     return;
                 }
