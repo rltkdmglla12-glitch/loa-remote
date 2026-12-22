@@ -53,7 +53,11 @@ public class LoaControls {
     static final Rect BAR = new Rect(548, 974, 1220, 1074);
     /** Where the player's character stands on screen. */
     private static final float HERO_X = 0.5f, HERO_Y = 0.47f;
-    private static final float MOVE_REACH = 0.22f, AIM_MIN = 0.10f, AIM_MAX = 0.36f;
+    /** Where untargeted skills land in front of the character, as a fraction of the screen height. */
+    private static final float FACE_REACH = 0.22f, AIM_MIN = 0.10f, AIM_MAX = 0.36f;
+    /** How far from the character the stick holds the mouse while moving; the player picks one. */
+    private static final float[] MOVE_REACHES = {0.08f, 0.12f, 0.16f, 0.22f};
+    private static final String[] MOVE_REACH_NAMES = {"짧게", "보통", "길게", "아주 길게"};
     /** Shorter drags are taken as a finger slipping, not as aiming. */
     private static final float AIM_CONFIRM = 0.27f;
     private static final int ICON_REFRESH_MS = 100;
@@ -91,6 +95,7 @@ public class LoaControls {
     private final View.OnLayoutChangeListener layoutListener;
 
     private boolean visible, buttonsOff, editing, stopped;
+    private int moveReach;
     /** Which layout is loaded: null before the screen size is known. */
     private Boolean unfolded;
     /** Touches this close to a button, as a fraction of the screen height, are taken as misses. */
@@ -124,6 +129,7 @@ public class LoaControls {
         moveWithLeft = prefs.getBoolean("moveWithLeft", false);
         targeted = new HashSet<>(prefs.getStringSet("targeted", new HashSet<>()));
         touchLocked = prefs.getBoolean("touchLocked", true);
+        moveReach = Math.max(0, Math.min(MOVE_REACHES.length - 1, prefs.getInt("moveReach", 1)));
 
         addDefaults();
         parent.addView(new Guard(context), new FrameLayout.LayoutParams(
@@ -384,7 +390,7 @@ public class LoaControls {
     void move(double angle) {
         facing = angle;
         if (aiming == null) {
-            pointAt(angle, MOVE_REACH);
+            pointAt(angle, MOVE_REACHES[moveReach]);
         }
         if (!moving) {
             moving = true;
@@ -402,7 +408,7 @@ public class LoaControls {
 
     void press(LoaButton b) {
         if (b.type == LoaButton.AIMED && aiming == null && !moving) {
-            pointAt(facing, MOVE_REACH);
+            pointAt(facing, FACE_REACH);
         }
         b.aimed = false;
         if (isTargeted(b.vk)) {
@@ -446,7 +452,7 @@ public class LoaControls {
                 if (aiming == b && !b.isHeld()) {
                     aiming = null;
                     if (moving) {
-                        pointAt(facing, MOVE_REACH);
+                        pointAt(facing, MOVE_REACHES[moveReach]);
                     }
                 }
             }, wait + TAP_MS);
@@ -636,6 +642,14 @@ public class LoaControls {
             tool(moveWithLeft ? "이동: 왼쪽 클릭" : "이동: 오른쪽 클릭", () -> {
                 moveWithLeft = !moveWithLeft;
                 prefs.edit().putBoolean("moveWithLeft", moveWithLeft).apply();
+                showToolbar();
+            });
+            tool("이동 거리: " + MOVE_REACH_NAMES[moveReach], () -> {
+                moveReach = (moveReach + 1) % MOVE_REACHES.length;
+                prefs.edit().putInt("moveReach", moveReach).apply();
+                if (moving && aiming == null) {
+                    pointAt(facing, MOVE_REACHES[moveReach]);
+                }
                 showToolbar();
             });
             tool("마우스 숨김/표시", this::toggleCursor);
