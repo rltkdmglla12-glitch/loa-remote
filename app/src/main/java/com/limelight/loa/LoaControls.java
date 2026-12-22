@@ -4,9 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -62,6 +60,7 @@ public class LoaControls {
     private static final int TAP_MS = 40;
     private static final String PREFS = "loa_controls", LAYOUT = "layout",
             LAYOUT_VERSION = "layoutVersion", LAYOUT_UNFOLDED = "layoutUnfolded",
+            LAYOUT_UNFOLDED_VERSION = "layoutUnfoldedVersion",
             FOLDED_HEIGHT = "foldedHeightDp";
     /** Screens narrower than this, such as an opened Fold, keep their own layout. */
     private static final float WIDE = 1.7f;
@@ -84,10 +83,7 @@ public class LoaControls {
     private Boolean unfolded;
     /** Touches this close to a button, as a fraction of the screen height, are taken as misses. */
     private static final float MISS_MARGIN = .045f;
-    private boolean confirmDrag, moveWithLeft, touchLocked, aimLock;
-    /** The spot the player tapped to aim at, as a fraction of the video, or NaN when none. */
-    private float lockX = Float.NaN, lockY = Float.NaN;
-    private Guard guard;
+    private boolean confirmDrag, moveWithLeft, touchLocked;
     private LoaButton selected;
     /** Key codes of the skills that are aimed first and confirmed on release. */
     private final Set<String> targeted;
@@ -116,11 +112,9 @@ public class LoaControls {
         moveWithLeft = prefs.getBoolean("moveWithLeft", false);
         targeted = new HashSet<>(prefs.getStringSet("targeted", new HashSet<>()));
         touchLocked = prefs.getBoolean("touchLocked", true);
-        aimLock = prefs.getBoolean("aimLock", true);
 
         addDefaults();
-        guard = new Guard(context);
-        parent.addView(guard, new FrameLayout.LayoutParams(
+        parent.addView(new Guard(context), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         for (LoaButton b : buttons) {
             parent.addView(b, new FrameLayout.LayoutParams(1, 1));
@@ -215,14 +209,8 @@ public class LoaControls {
      * screen is locked, and always when they land just beside a button.
      */
     private class Guard extends View {
-        private final Paint mark = new Paint(Paint.ANTI_ALIAS_FLAG);
-
         Guard(Context context) {
             super(context);
-            setWillNotDraw(false);
-            mark.setStyle(Paint.Style.STROKE);
-            mark.setColor(0xFFFF5A4F);
-            mark.setStrokeWidth(dp(3));
         }
 
         @SuppressLint("ClickableViewAccessibility")
@@ -234,7 +222,7 @@ public class LoaControls {
             if (!visible || buttonsOff) {
                 return false;
             }
-            if (editing) {
+            if (touchLocked || editing) {
                 return true;
             }
             float u = unit();
@@ -244,64 +232,8 @@ public class LoaControls {
                     return true;
                 }
             }
-            if (aimLock) {
-                lockOn(e.getX(), e.getY());
-                return true;
-            }
-            return touchLocked;
+            return false;
         }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            if (Float.isNaN(lockX) || !visible || buttonsOff) {
-                return;
-            }
-            float x = stream.getX() + lockX * stream.getWidth(), y = stream.getY() + lockY * stream.getHeight();
-            float r = dp(16);
-            canvas.drawCircle(x, y, r, mark);
-            canvas.drawLine(x - r * 1.6f, y, x - r * .5f, y, mark);
-            canvas.drawLine(x + r * .5f, y, x + r * 1.6f, y, mark);
-            canvas.drawLine(x, y - r * 1.6f, x, y - r * .5f, mark);
-            canvas.drawLine(x, y + r * .5f, x, y + r * 1.6f, mark);
-        }
-    }
-
-    // ---- Aim lock --------------------------------------------------------------------------
-
-    /**
-     * A tap on the game picture sets the spot that skills are aimed at; a tap on the mark clears
-     * it. Taps outside the picture are ignored. The game is never clicked.
-     */
-    private void lockOn(float sx, float sy) {
-        float w = stream.getWidth(), h = stream.getHeight();
-        if (w == 0 || h == 0) {
-            return;
-        }
-        float fx = (sx - stream.getX()) / w, fy = (sy - stream.getY()) / h;
-        if (!Float.isNaN(lockX) && Math.hypot((fx - lockX) * w, (fy - lockY) * h) < dp(32)) {
-            clearLock();
-            return;
-        }
-        if (fx < 0 || fx > 1 || fy < 0 || fy > 1) {
-            return;
-        }
-        lockX = fx;
-        lockY = fy;
-        guard.invalidate();
-    }
-
-    private void clearLock() {
-        lockX = lockY = Float.NaN;
-        guard.invalidate();
-    }
-
-    private boolean hasLock() {
-        return aimLock && !Float.isNaN(lockX);
-    }
-
-    private void pointAtLock() {
-        conn.sendMousePosition((short) Math.min(REF_W - 1, Math.round(lockX * REF_W)),
-                (short) Math.min(REF_H - 1, Math.round(lockY * REF_H)), (short) REF_W, (short) REF_H);
     }
 
     private boolean isUnfolded() {
@@ -356,7 +288,6 @@ public class LoaControls {
                 showToolbar();
             }
         }
-        guard.invalidate();
         float u = unit();
         for (LoaButton b : buttons) {
             int size = Math.round(b.size * u * LoaButton.VIEW_SCALE);
@@ -438,11 +369,7 @@ public class LoaControls {
     }
 
     void press(LoaButton b) {
-        if (hasLock() && (b.isSkill() || b.id.equals("atk"))) {
-            // Held like a drag, so that release() gives the cursor back to the stick afterwards
-            aiming = b;
-            pointAtLock();
-        } else if (b.type == LoaButton.AIMED && aiming == null && !moving) {
+        if (b.type == LoaButton.AIMED && aiming == null && !moving) {
             pointAt(facing, MOVE_REACH);
         }
         b.aimed = false;
@@ -636,14 +563,6 @@ public class LoaControls {
                 prefs.edit().putBoolean("moveWithLeft", moveWithLeft).apply();
                 showToolbar();
             });
-            tool(aimLock ? "조준 고정: 켜짐" : "조준 고정: 꺼짐", () -> {
-                aimLock = !aimLock;
-                prefs.edit().putBoolean("aimLock", aimLock).apply();
-                if (!aimLock) {
-                    clearLock();
-                }
-                showToolbar();
-            });
             tool("마우스 숨김/표시", this::toggleCursor);
             tool("배치 편집", () -> {
                 releaseAll();
@@ -708,7 +627,8 @@ public class LoaControls {
 
     void save() {
         if (unfolded != null && unfolded) {
-            prefs.edit().putString(LAYOUT_UNFOLDED, layoutJson()).apply();
+            prefs.edit().putString(LAYOUT_UNFOLDED, layoutJson())
+                    .putInt(LAYOUT_UNFOLDED_VERSION, Layout.VERSION).apply();
         } else {
             prefs.edit().putString(LAYOUT, layoutJson()).putInt(LAYOUT_VERSION, Layout.VERSION).apply();
         }
@@ -730,7 +650,9 @@ public class LoaControls {
 
     private void loadLayout() {
         if (unfolded) {
-            String own = prefs.getString(LAYOUT_UNFOLDED, null);
+            // An opened-screen layout from before the right side changed starts again
+            String own = prefs.getInt(LAYOUT_UNFOLDED_VERSION, 3) >= Layout.VERSION
+                    ? prefs.getString(LAYOUT_UNFOLDED, null) : null;
             if (own == null && prefs.getInt(LAYOUT_VERSION, 1) >= Layout.VERSION) {
                 // The first time the screen is opened, start from the folded arrangement
                 own = prefs.getString(LAYOUT, null);

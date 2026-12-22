@@ -10,7 +10,7 @@ import java.util.Map;
  */
 class Layout {
     /** Raise when buttons are added or moved, and teach {@link #upgrade} about the change. */
-    static final int VERSION = 3;
+    static final int VERSION = 4;
 
     static class Spot {
         char anchor;
@@ -37,12 +37,12 @@ class Layout {
     static Map<String, Spot> defaults() {
         Map<String, Spot> m = new LinkedHashMap<>();
         m.put("stick", new Spot('l', .33f, .72f, .32f, false));
-        // Space sits in the middle with QWER around it and ASDF around those
+        // Space sits in the middle with ASDF around it and QWER around those
         m.put("dodge", new Spot('r', HUB_X, HUB_Y, .17f, false));
         int[] inner = {200, 153, 106, 59}, outer = {190, 163, 136, 109};
         for (int i = 0; i < 4; i++) {
-            m.put("s" + (i + 1), around(inner[i], .25f, .17f));
-            m.put("s" + (i + 5), around(outer[i], .44f, .15f));
+            m.put("s" + (i + 5), around(inner[i], .25f, .17f));
+            m.put("s" + (i + 1), around(outer[i], .44f, .15f));
         }
         // 1 at the bottom, 4 at the top
         for (int i = 0; i < 4; i++) {
