@@ -18,6 +18,7 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -82,16 +83,17 @@ public class LoaControls {
     private final HorizontalScrollView toolbarScroll;
     private final LinearLayout menu;
     /**
-     * Commands in the menu: label, then the keys pressed together (modifiers first). One tap sends
-     * one command, the same as pressing those keys once on a keyboard.
+     * Commands in the menu: name, key hint, icon, then the keys pressed together (modifiers first).
+     * One tap sends one command, the same as pressing those keys once on a keyboard.
      */
     private static final Object[][] COMMANDS = {
-            {"가방 (I)", new int[]{0x49}},
-            {"탈것 (F3)", new int[]{0x72}},
-            {"카던·에포나 (Alt+Q)", new int[]{0xA4, 0x51}},
-            {"지도 (M)", new int[]{0x4D}},
-            {"지도 겹쳐보기 (Tab)", new int[]{0x09}},
+            {"가방", "I", R.drawable.loa_cmd_bag, new int[]{0x49}},
+            {"탈것", "F3", R.drawable.loa_cmd_mount, new int[]{0x72}},
+            {"카던·에포나", "Alt+Q", R.drawable.loa_cmd_dungeon, new int[]{0xA4, 0x51}},
+            {"지도", "M", R.drawable.loa_cmd_map, new int[]{0x4D}},
+            {"겹쳐보기", "Tab", R.drawable.loa_cmd_overlay, new int[]{0x09}},
     };
+    private static final int MENU_COLUMNS = 3;
     private final View.OnLayoutChangeListener layoutListener;
 
     private boolean visible, buttonsOff, editing, stopped;
@@ -151,21 +153,7 @@ public class LoaControls {
         toolbarScroll.addView(toolbar);
         parent.addView(toolbarScroll, lp);
 
-        menu = new LinearLayout(context);
-        menu.setOrientation(LinearLayout.VERTICAL);
-        menu.setVisibility(View.GONE);
-        for (Object[] c : COMMANDS) {
-            int[] keys = (int[]) c[1];
-            TextView t = toolView((String) c[0], () -> {
-                closeMenu();
-                command(keys);
-            });
-            t.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            ilp.bottomMargin = dp(6);
-            menu.addView(t, ilp);
-        }
+        menu = buildMenu();
         parent.addView(menu, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
 
@@ -488,6 +476,77 @@ public class LoaControls {
     }
 
     // ---- Command menu ------------------------------------------------------------------------
+
+    /** A dark panel with gold icons in a grid, each named underneath. */
+    private LinearLayout buildMenu() {
+        LinearLayout panel = new LinearLayout(context);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setVisibility(View.GONE);
+        panel.setPadding(dp(8), dp(8), dp(8), dp(4));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF0141A1C);
+        bg.setStroke(dp(1), 0xFF7A6640);
+        bg.setCornerRadius(dp(14));
+        panel.setBackground(bg);
+        LinearLayout row = null;
+        for (int i = 0; i < COMMANDS.length; i++) {
+            if (i % MENU_COLUMNS == 0) {
+                row = new LinearLayout(context);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                panel.addView(row);
+            }
+            Object[] c = COMMANDS[i];
+            int[] keys = (int[]) c[3];
+            row.addView(menuCell((String) c[0], (String) c[1], (Integer) c[2], () -> {
+                closeMenu();
+                command(keys);
+            }), new LinearLayout.LayoutParams(dp(76), LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
+        return panel;
+    }
+
+    private View menuCell(String name, String hint, int icon, Runnable action) {
+        LinearLayout cell = new LinearLayout(context);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(dp(2), dp(6), dp(2), dp(6));
+
+        ImageView image = new ImageView(context);
+        image.setImageResource(icon);
+        GradientDrawable disc = new GradientDrawable();
+        disc.setShape(GradientDrawable.OVAL);
+        disc.setColor(0xFF20292B);
+        disc.setStroke(dp(1), 0xFF5C4D33);
+        image.setBackground(disc);
+        image.setPadding(dp(9), dp(9), dp(9), dp(9));
+        cell.addView(image, new LinearLayout.LayoutParams(dp(48), dp(48)));
+
+        TextView label = new TextView(context);
+        label.setText(name);
+        label.setTextColor(0xFFF2E6CC);
+        label.setTextSize(12);
+        label.setGravity(Gravity.CENTER);
+        label.setSingleLine(true);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        llp.topMargin = dp(4);
+        cell.addView(label, llp);
+
+        TextView key = new TextView(context);
+        key.setText(hint);
+        key.setTextColor(0xFF9C8F78);
+        key.setTextSize(10);
+        cell.addView(key);
+
+        cell.setOnTouchListener((v, e) -> {
+            // Dims while pressed, like a button
+            int a = e.getActionMasked();
+            v.setAlpha(a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_MOVE ? .55f : 1f);
+            return false;
+        });
+        cell.setOnClickListener(v -> action.run());
+        return cell;
+    }
 
     void toggleMenu(LoaButton b) {
         if (menu.getVisibility() == View.VISIBLE) {
