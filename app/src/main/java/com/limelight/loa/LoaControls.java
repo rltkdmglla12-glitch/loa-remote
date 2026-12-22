@@ -76,6 +76,18 @@ public class LoaControls {
     private final ArrayDeque<String> history = new ArrayDeque<>();
     private final LinearLayout toolbar;
     private final HorizontalScrollView toolbarScroll;
+    private final LinearLayout menu;
+    /**
+     * Commands in the menu: label, then the keys pressed together (modifiers first). One tap sends
+     * one command, the same as pressing those keys once on a keyboard.
+     */
+    private static final Object[][] COMMANDS = {
+            {"가방 (I)", new int[]{0x49}},
+            {"탈것 (F3)", new int[]{0x72}},
+            {"카던·에포나 (Alt+Q)", new int[]{0xA4, 0x51}},
+            {"지도 (M)", new int[]{0x4D}},
+            {"지도 겹쳐보기 (Tab)", new int[]{0x09}},
+    };
     private final View.OnLayoutChangeListener layoutListener;
 
     private boolean visible, buttonsOff, editing, stopped;
@@ -133,6 +145,24 @@ public class LoaControls {
         toolbarScroll.addView(toolbar);
         parent.addView(toolbarScroll, lp);
 
+        menu = new LinearLayout(context);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setVisibility(View.GONE);
+        for (Object[] c : COMMANDS) {
+            int[] keys = (int[]) c[1];
+            TextView t = toolView((String) c[0], () -> {
+                closeMenu();
+                command(keys);
+            });
+            t.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            ilp.bottomMargin = dp(6);
+            menu.addView(t, ilp);
+        }
+        parent.addView(menu, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+
         layoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
             if (r - l != or - ol || b - t != ob - ot) {
                 handler.post(this::place);
@@ -170,7 +200,9 @@ public class LoaControls {
 
         add(home, "z", LoaButton.KEY, 0xFFFFB03C).key("Z", 0x5A).icon(R.drawable.loa_z);
         add(home, "x", LoaButton.KEY, 0xFFFFB03C).key("X", 0x58).icon(R.drawable.loa_x);
-        add(home, "bag", LoaButton.KEY, 0xFFB4C6C3).key("I", 0x49).icon(R.drawable.loa_bag);
+        // Kept as "bag" so that the place the player gave it survives
+        add(home, "bag", LoaButton.MENU, 0xFFB4C6C3).icon(R.drawable.loa_menu);
+        buttons.get(buttons.size() - 1).relabel("메뉴");
         add(home, "esc", LoaButton.KEY, 0xFFB4C6C3).key("Esc", 0x1B).icon(R.drawable.loa_esc);
         add(home, "chat", LoaButton.KEY, 0xFFB4C6C3).key("Enter", 0x0D).icon(R.drawable.loa_chat);
         add(home, "map", LoaButton.KEY, 0xFFB4C6C3).key("M", 0x4D).icon(R.drawable.loa_map);
@@ -449,7 +481,50 @@ public class LoaControls {
         tool(label + (isTargeted(vk) ? " 타겟: 켜짐" : " 타겟: 꺼짐"), () -> toggleTargeted(vk));
     }
 
+    // ---- Command menu ------------------------------------------------------------------------
+
+    void toggleMenu(LoaButton b) {
+        if (menu.getVisibility() == View.VISIBLE) {
+            closeMenu();
+            return;
+        }
+        // Opens below the button, or above it when the button is low on the screen
+        float r = b.size * unit() / 2;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) menu.getLayoutParams();
+        lp.gravity = Gravity.TOP | Gravity.LEFT;
+        lp.leftMargin = Math.max(dp(4), Math.round(centerX(b) - r));
+        boolean below = centerY(b) < parent.getHeight() / 2f;
+        if (below) {
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.topMargin = Math.round(centerY(b) + r * 1.25f);
+            lp.bottomMargin = 0;
+        } else {
+            lp.gravity = Gravity.BOTTOM | Gravity.LEFT;
+            lp.bottomMargin = Math.round(parent.getHeight() - centerY(b) + r * 1.25f);
+            lp.topMargin = 0;
+        }
+        menu.setLayoutParams(lp);
+        menu.setVisibility(View.VISIBLE);
+        menu.bringToFront();
+    }
+
+    private void closeMenu() {
+        menu.setVisibility(View.GONE);
+    }
+
+    private void command(int[] keys) {
+        for (int vk : keys) {
+            key(vk, true);
+        }
+        handler.postDelayed(() -> {
+            for (int i = keys.length - 1; i >= 0; i--) {
+                key(keys[i], false);
+            }
+        }, TAP_MS);
+    }
+
     private void releaseAll() {
+        closeMenu();
         for (LoaButton b : buttons) {
             b.cancelTouch();
         }
@@ -533,7 +608,7 @@ public class LoaControls {
             tool("크게", () -> resize(.012f));
             tool(selected != null && selected.off ? "보이기" : "숨기기", () -> {
                 if (selected != null && selected.type != LoaButton.SETTINGS
-                        && selected.type != LoaButton.LOCK) {
+                        && selected.type != LoaButton.LOCK && selected.type != LoaButton.MENU) {
                     remember();
                     selected.off = !selected.off;
                     save();
@@ -578,6 +653,14 @@ public class LoaControls {
     }
 
     private void tool(String label, Runnable action) {
+        TextView t = toolView(label, action);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(3), 0, dp(3), 0);
+        toolbar.addView(t, lp);
+    }
+
+    private TextView toolView(String label, Runnable action) {
         TextView t = new TextView(context);
         t.setText(label);
         t.setTextColor(Color.WHITE);
@@ -591,10 +674,7 @@ public class LoaControls {
         bg.setCornerRadius(dp(10));
         t.setBackground(bg);
         t.setOnClickListener(v -> action.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(dp(3), 0, dp(3), 0);
-        toolbar.addView(t, lp);
+        return t;
     }
 
     void select(LoaButton b) {

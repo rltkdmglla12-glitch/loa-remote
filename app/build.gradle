@@ -101,7 +101,7 @@ if (signingFile.exists()) {
 }
 
 // Raise this for every release. The tag on GitHub is the same number with a "v" in front.
-def loaVersion = '1.0.9'
+def loaVersion = '1.0.10'
 
 android {
     ndkVersion "30.0.16248370"
