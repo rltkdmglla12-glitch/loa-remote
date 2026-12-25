@@ -44,6 +44,9 @@ class LoaButton extends View {
     long targetTime;
     /** Whether this touch has been dragged far enough to aim. */
     boolean aimed;
+    /** A second key sent instead when the touch is pushed upward, or 0; the tap keys are kept. */
+    private int swipeVk, swipeMod, tapVk, tapMod;
+    private boolean swiped;
     private Rect mirror;
     private Drawable icon;
 
@@ -92,6 +95,21 @@ class LoaButton extends View {
         return mod << 8 | vk;
     }
 
+    /** Tapping sends the button's own key; pushing up and letting go sends this one instead. */
+    LoaButton swipe(int vk, int mod) {
+        swipeVk = vk;
+        swipeMod = mod;
+        return this;
+    }
+
+    /** Puts back the tap keys after a swipe changed them. */
+    void restoreKeys() {
+        if (swipeVk != 0) {
+            vk = tapVk;
+            mod = tapMod;
+        }
+    }
+
     LoaButton icon(int res) {
         icon = getContext().getDrawable(res);
         return this;
@@ -112,7 +130,7 @@ class LoaButton extends View {
     }
 
     boolean isSkill() {
-        return id.matches("s[1-8]") || id.equals("awk") || id.equals("awake") || id.equals("hyper");
+        return id.matches("s[1-8]") || id.equals("awk") || id.equals("awake");
     }
 
     void relabel(String s) {
@@ -205,6 +223,14 @@ class LoaButton extends View {
             return;
         }
         held = true;
+        if (swipeVk != 0) {
+            // Which key to send is known only once the finger goes up or is pushed upward
+            swiped = false;
+            tapVk = vk;
+            tapMod = mod;
+            invalidate();
+            return;
+        }
         if (type == STICK) {
             steer(fromX, fromY);
         } else {
@@ -225,6 +251,14 @@ class LoaButton extends View {
             controls.dragTo(this, startCx + dx, startCy + dy);
         } else if (held && type == STICK) {
             steer(fromX, fromY);
+        } else if (held && swipeVk != 0) {
+            if (!swiped && -dy > controls.dp(24) && -dy > Math.abs(dx) * 1.2f) {
+                swiped = true;
+                vk = swipeVk;
+                mod = swipeMod;
+                controls.press(this);
+                invalidate();
+            }
         } else if (held && (type == AIMED || type == ITEM)) {
             float far = (float) Math.hypot(dx, dy);
             if (dragged || far > controls.dp(12)) {
@@ -274,6 +308,13 @@ class LoaButton extends View {
             if (type == STICK) {
                 knobX = knobY = 0;
                 controls.stopMoving();
+            } else if (swipeVk != 0 && !swiped) {
+                if (!cancelled) {
+                    controls.tapButton(this);
+                }
+            } else if (swipeVk != 0) {
+                controls.release(this, cancelled);
+                restoreKeys();
             } else {
                 controls.release(this, cancelled);
             }

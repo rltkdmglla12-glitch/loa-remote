@@ -185,11 +185,11 @@ public class LoaControls {
 
         add(home, "dodge", LoaButton.AIMED, 0xFF8FA3B5).key("Space", 0x20).icon(R.drawable.loa_dodge);
         add(home, "act", LoaButton.KEY, 0xFF8FA3B5).key("G", 0x47).icon(R.drawable.loa_act);
-        // Hyper awakening skill, then the awakening itself
         add(home, "awk", LoaButton.AIMED, 0xFF6FC3FF).key("Caps", 0x14).mirror(650, 1024, 44);
-        add(home, "awake", LoaButton.AIMED, 0xFFA45CFF).key("V", 0x56).mirror(580, 1024, 48);
-        add(home, "hyper", LoaButton.AIMED, 0xFFFFC857).key("Alt+V", 0x56).withMod(0xA4)
-                .icon(R.drawable.loa_hyper);
+        // Tap for the hyper awakening (Alt+V), push up for the awakening (V); one key each time
+        add(home, "awake", LoaButton.AIMED, 0xFFA45CFF).key("Alt+V ↑V", 0x56).withMod(0xA4)
+                .swipe(0x56, 0).mirror(580, 1024, 48);
+        add(home, "f5", LoaButton.KEY, 0xFFB4C6C3).key("F5", 0x74);
 
         int[] itemX = {1051, 1097, 1144, 1191};
         for (int i = 0; i < 4; i++) {
@@ -466,6 +466,15 @@ public class LoaControls {
                 }
             }, wait + TAP_MS);
         }
+    }
+
+    /** A whole press and release of the button's tap keys, for buttons that wait for the finger. */
+    void tapButton(LoaButton b) {
+        press(b);
+        handler.postDelayed(() -> {
+            release(b, false);
+            b.restoreKeys();
+        }, TAP_MS);
     }
 
     private void tap(int vk, long wait) {
