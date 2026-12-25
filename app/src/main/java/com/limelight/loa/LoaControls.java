@@ -95,6 +95,7 @@ public class LoaControls {
             {"캐릭터", "P", R.drawable.loa_cmd_character, new int[]{0x50}},
             {"모험가 의뢰", "Alt+A", R.drawable.loa_cmd_request, new int[]{0xA4, 0x41}},
             {"재련", "=", R.drawable.loa_cmd_refine, new int[]{0xBB}},
+            {"동료·원정대", "Alt+-", R.drawable.loa_cmd_friends, new int[]{0xA4, 0xBD}},
     };
     private static final int MENU_COLUMNS = 3;
     private final View.OnLayoutChangeListener layoutListener;
