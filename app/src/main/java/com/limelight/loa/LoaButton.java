@@ -35,6 +35,8 @@ class LoaButton extends View {
 
     String label = "";
     int vk;
+    /** A modifier held together with vk, such as Alt, or 0. */
+    int mod;
     /** The key currently held down on the PC, or 0. Kept so that release always matches press. */
     int sentKey;
     /** The targeted skill waiting to be confirmed, or 0, and when it was first pressed. */
@@ -80,6 +82,16 @@ class LoaButton extends View {
         return this;
     }
 
+    LoaButton withMod(int mod) {
+        this.mod = mod;
+        return this;
+    }
+
+    /** The key and its modifier as one number; plain keys keep their own code. */
+    int code() {
+        return mod << 8 | vk;
+    }
+
     LoaButton icon(int res) {
         icon = getContext().getDrawable(res);
         return this;
@@ -100,7 +112,7 @@ class LoaButton extends View {
     }
 
     boolean isSkill() {
-        return id.matches("s[1-8]") || id.equals("awk") || id.equals("awake");
+        return id.matches("s[1-8]") || id.equals("awk") || id.equals("awake") || id.equals("hyper");
     }
 
     void relabel(String s) {
@@ -327,7 +339,7 @@ class LoaButton extends View {
         if (icon != null && !label.isEmpty()) {
             pill(canvas, label, c, c + r * .92f, r * .36f, Color.WHITE);
         } else if (mirror != null && icons != null) {
-            pill(canvas, controls.isTargeted(vk) ? label + " ◎" : label, c, c + r * .92f, r * .36f, Color.WHITE);
+            pill(canvas, controls.isTargeted(code()) ? label + " ◎" : label, c, c + r * .92f, r * .36f, Color.WHITE);
         }
         selection(canvas, c, r, line);
     }

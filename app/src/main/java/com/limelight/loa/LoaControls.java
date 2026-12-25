@@ -92,6 +92,9 @@ public class LoaControls {
             {"카던·에포나", "Alt+Q", R.drawable.loa_cmd_dungeon, new int[]{0xA4, 0x51}},
             {"지도", "M", R.drawable.loa_cmd_map, new int[]{0x4D}},
             {"겹쳐보기", "Tab", R.drawable.loa_cmd_overlay, new int[]{0x09}},
+            {"캐릭터", "P", R.drawable.loa_cmd_character, new int[]{0x50}},
+            {"모험가 의뢰", "Alt+A", R.drawable.loa_cmd_request, new int[]{0xA4, 0x41}},
+            {"재련", "=", R.drawable.loa_cmd_refine, new int[]{0xBB}},
     };
     private static final int MENU_COLUMNS = 3;
     private final View.OnLayoutChangeListener layoutListener;
@@ -185,6 +188,8 @@ public class LoaControls {
         // Hyper awakening skill, then the awakening itself
         add(home, "awk", LoaButton.AIMED, 0xFF6FC3FF).key("Caps", 0x14).mirror(650, 1024, 44);
         add(home, "awake", LoaButton.AIMED, 0xFFA45CFF).key("V", 0x56).mirror(580, 1024, 48);
+        add(home, "hyper", LoaButton.AIMED, 0xFFFFC857).key("Alt+V", 0x56).withMod(0xA4)
+                .icon(R.drawable.loa_hyper);
 
         int[] itemX = {1051, 1097, 1144, 1191};
         for (int i = 0; i < 4; i++) {
@@ -399,7 +404,10 @@ public class LoaControls {
             pointAt(facing, FACE_REACH);
         }
         b.aimed = false;
-        if (isTargeted(b.vk)) {
+        if (b.mod != 0) {
+            key(b.mod, true);
+        }
+        if (isTargeted(b.code())) {
             // The first press makes the game show the target area; release() confirms it
             b.targetKey = b.vk;
             b.targetTime = SystemClock.uptimeMillis();
@@ -419,11 +427,14 @@ public class LoaControls {
 
     void release(LoaButton b, boolean cancelled) {
         long wait = 0;
+        // When the last key of this touch comes up
+        long done = 0;
         if (b.targetKey != 0) {
             if (!cancelled) {
                 // After a quick tap, leave the game time to see the first press end
                 wait = Math.max(0, b.targetTime + 2 * TAP_MS - SystemClock.uptimeMillis());
                 tap(b.targetKey, wait);
+                done = wait + TAP_MS;
             }
             b.targetKey = 0;
         } else if (b.sentKey != 0) {
@@ -431,8 +442,18 @@ public class LoaControls {
             if (confirmDrag && b.aimed && b.isSkill() && !cancelled) {
                 wait = TAP_MS;
                 tap(b.sentKey, wait);
+                done = wait + TAP_MS;
             }
             b.sentKey = 0;
+        }
+        if (b.mod != 0) {
+            // The modifier stays down until the confirming press is over
+            int mod = b.mod;
+            if (done == 0) {
+                key(mod, false);
+            } else {
+                handler.postDelayed(() -> key(mod, false), done + 5);
+            }
         }
         if (aiming == b) {
             // Let the key press land where it was aimed before the stick takes the cursor back
@@ -667,7 +688,7 @@ public class LoaControls {
         toolbar.removeAllViews();
         if (editing) {
             if (selected != null && (selected.isSkill() || selected.type == LoaButton.ITEM)) {
-                targetTool(selected.label, selected.vk);
+                targetTool(selected.label, selected.code());
             }
             tool("작게", () -> resize(-.012f));
             tool("크게", () -> resize(.012f));

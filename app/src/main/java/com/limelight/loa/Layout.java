@@ -52,6 +52,7 @@ class Layout {
         m.put("act", new Spot('r', .12f, .90f, .11f, false));
         m.put("awk", new Spot('r', .11f, .385f, .16f, false));
         m.put("awake", new Spot('r', .27f, .27f, .15f, false));
+        m.put("hyper", new Spot('r', .44f, .20f, .14f, false));
         m.put("z", new Spot('c', -.36f, .80f, .10f, false));
         m.put("x", new Spot('c', .06f, .80f, .10f, false));
         m.put("bag", new Spot('l', .10f, .10f, .11f, false));
