@@ -16,7 +16,7 @@ import android.view.View;
 /** One round on-screen control. Each is its own view so that Android splits touches between them. */
 @SuppressLint("ViewConstructor")
 class LoaButton extends View {
-    static final int STICK = 0, KEY = 1, AIMED = 2, ITEM = 3, SETTINGS = 4, LOCK = 6, MENU = 7;
+    static final int STICK = 0, KEY = 1, AIMED = 2, ITEM = 3, SETTINGS = 4, LOCK = 6, MENU = 7, ARROWS = 8;
     /** The view is larger than the circle, leaving room for the key label. */
     static final float VIEW_SCALE = 1.3f;
 
@@ -219,7 +219,7 @@ class LoaButton extends View {
             controls.select(this);
             return;
         }
-        if (type == SETTINGS || type == LOCK || type == MENU) {
+        if (isToggle()) {
             return;
         }
         held = true;
@@ -303,6 +303,10 @@ class LoaButton extends View {
             if (!cancelled) {
                 controls.toggleMenu(this);
             }
+        } else if (type == ARROWS) {
+            if (!cancelled) {
+                controls.toggleArrows();
+            }
         } else if (held) {
             held = false;
             if (type == STICK) {
@@ -323,9 +327,14 @@ class LoaButton extends View {
     }
 
     void cancelTouch() {
-        if (type != SETTINGS && type != LOCK && type != MENU) {
+        if (!isToggle()) {
             end(true);
         }
+    }
+
+    /** Buttons that change something in the app when let go, instead of holding a key. */
+    private boolean isToggle() {
+        return type == SETTINGS || type == LOCK || type == MENU || type == ARROWS;
     }
 
     // ---- Drawing ---------------------------------------------------------------------------

@@ -61,6 +61,13 @@ class Layout {
         m.put("set", new Spot('l', .38f, .10f, .11f, false));
         m.put("lock", new Spot('l', .52f, .10f, .11f, false));
         m.put("map", new Spot('l', .66f, .10f, .11f, true));
+        m.put("arrows", new Spot('l', .80f, .10f, .11f, false));
+        // Shown instead of the usual buttons in arrow key mode
+        m.put("up", new Spot('l', .33f, .54f, .16f, false));
+        m.put("down", new Spot('l', .33f, .90f, .16f, false));
+        m.put("left", new Spot('l', .15f, .72f, .16f, false));
+        m.put("right", new Spot('l', .51f, .72f, .16f, false));
+        m.put("sp", new Spot('r', .30f, .72f, .26f, false));
         return m;
     }
 

@@ -35,6 +35,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -116,6 +117,19 @@ public class LoaControls {
     /** Touches this close to a button, as a fraction of the screen height, are taken as misses. */
     private static final float MISS_MARGIN = .045f;
     private boolean confirmDrag, moveWithLeft, touchLocked;
+    /** Dragging on the game picture moves the mouse pointer, without clicking. */
+    private boolean trackpad;
+    /** The arrow keys and Space take the place of the usual buttons. */
+    private boolean arrowMode;
+    /** Where the pointer was last sent, in 1920x1080 coordinates. */
+    private float cursorX = REF_W / 2f, cursorY = REF_H / 2f;
+    private static final float TRACKPAD_SPEED = 1.4f;
+    private static final long TWO_FINGER_TAP_MS = 400;
+    private static final Set<String> ARROW_IDS =
+            new HashSet<>(Arrays.asList("up", "down", "left", "right", "sp"));
+    /** Buttons kept in arrow key mode as well. */
+    private static final Set<String> SHARED_IDS =
+            new HashSet<>(Arrays.asList("bag", "esc", "set", "lock", "chat", "map", "arrows"));
     private LoaButton selected;
     /** Key codes of the skills that are aimed first and confirmed on release. */
     private final Set<String> targeted;
@@ -141,6 +155,8 @@ public class LoaControls {
         this.prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
 
         confirmDrag = prefs.getBoolean("confirmDrag", true);
+        trackpad = prefs.getBoolean("trackpad", false);
+        arrowMode = prefs.getBoolean("arrowMode", false);
         moveWithLeft = prefs.getBoolean("moveWithLeft", false);
         targeted = new HashSet<>(prefs.getStringSet("targeted", new HashSet<>()));
         touchLocked = prefs.getBoolean("touchLocked", true);
@@ -217,6 +233,13 @@ public class LoaControls {
         add(home, "map", LoaButton.KEY, 0xFFB4C6C3).key("M", 0x4D).icon(R.drawable.loa_map);
         add(home, "set", LoaButton.SETTINGS, 0xFF4FE0CF).icon(R.drawable.loa_set);
         add(home, "lock", LoaButton.LOCK, 0xFF4FE0CF);
+        add(home, "arrows", LoaButton.ARROWS, 0xFF4FE0CF).icon(R.drawable.loa_arrows);
+        add(home, "up", LoaButton.KEY, 0xFFE6D3A3).key("↑", 0x26);
+        add(home, "down", LoaButton.KEY, 0xFFE6D3A3).key("↓", 0x28);
+        add(home, "left", LoaButton.KEY, 0xFFE6D3A3).key("←", 0x25);
+        add(home, "right", LoaButton.KEY, 0xFFE6D3A3).key("→", 0x27);
+        add(home, "sp", LoaButton.KEY, 0xFF8FA3B5).key("Space", 0x20).icon(R.drawable.loa_dodge);
+        showArrowLabel();
         showLock();
     }
 
@@ -254,12 +277,25 @@ public class LoaControls {
             super(context);
         }
 
+        /** Whether this touch drives the pointer, and where the finger was last seen. */
+        private boolean pad;
+        private float lastX, lastY;
+        /** The finger that moves the pointer. */
+        private int padPointer;
+        /** A second finger came down during this touch: a right click if it ends soon. */
+        private boolean twoFingers;
+        private long secondDownTime;
+
         @SuppressLint("ClickableViewAccessibility")
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             if (e.getActionMasked() != MotionEvent.ACTION_DOWN) {
+                if (pad) {
+                    padTouch(e);
+                }
                 return true;
             }
+            pad = false;
             if (!visible || buttonsOff) {
                 return false;
             }
@@ -268,12 +304,62 @@ public class LoaControls {
             }
             float u = unit();
             for (LoaButton b : buttons) {
-                if (!b.off && Math.hypot(e.getX() - centerX(b), e.getY() - centerY(b))
+                if (isOnScreen(b) && Math.hypot(e.getX() - centerX(b), e.getY() - centerY(b))
                         < (b.size / 2 + MISS_MARGIN) * u) {
                     return true;
                 }
             }
+            if (trackpad) {
+                pad = true;
+                twoFingers = false;
+                padPointer = e.getPointerId(0);
+                lastX = e.getX();
+                lastY = e.getY();
+                return true;
+            }
             return false;
+        }
+
+        private void padTouch(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    if (e.getPointerCount() == 2) {
+                        twoFingers = true;
+                        secondDownTime = e.getEventTime();
+                    }
+                    break;
+                case MotionEvent.ACTION_MOVE: {
+                    // Only one finger moves the pointer, and not while two are down
+                    int i = e.findPointerIndex(padPointer);
+                    if (i >= 0) {
+                        if (e.getPointerCount() == 1 && !twoFingers) {
+                            padMove(e.getX(i) - lastX, e.getY(i) - lastY);
+                        }
+                        lastX = e.getX(i);
+                        lastY = e.getY(i);
+                    }
+                    break;
+                }
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (e.getPointerId(e.getActionIndex()) == padPointer) {
+                        int other = e.getActionIndex() == 0 ? 1 : 0;
+                        padPointer = e.getPointerId(other);
+                        lastX = e.getX(other);
+                        lastY = e.getY(other);
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                    if (twoFingers && e.getEventTime() - secondDownTime < TWO_FINGER_TAP_MS) {
+                        // Two-finger tap: right click where the pointer is
+                        conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+                        handler.postDelayed(() -> conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT), TAP_MS);
+                    }
+                    pad = false;
+                    break;
+                case MotionEvent.ACTION_CANCEL:
+                    pad = false;
+                    break;
+            }
         }
     }
 
@@ -340,11 +426,49 @@ public class LoaControls {
             // Buttons near an edge may extend past it
             lp.rightMargin = lp.bottomMargin = -size;
             b.setLayoutParams(lp);
-            boolean show = visible && (b.type == LoaButton.SETTINGS || !buttonsOff) && (!b.off || editing);
+            boolean show = visible && (b.type == LoaButton.SETTINGS || !buttonsOff) && (!b.off || editing)
+                    && inMode(b);
             b.setVisibility(show ? View.VISIBLE : View.GONE);
             b.setAlpha(b.off ? .35f : 1f);
             b.invalidate();
         }
+    }
+
+    /** Whether the button belongs to the current mode: arrow keys, or the usual buttons. */
+    private boolean inMode(LoaButton b) {
+        return SHARED_IDS.contains(b.id) || ARROW_IDS.contains(b.id) == arrowMode;
+    }
+
+    private boolean isOnScreen(LoaButton b) {
+        return !b.off && inMode(b);
+    }
+
+    void toggleArrows() {
+        releaseAll();
+        arrowMode = !arrowMode;
+        prefs.edit().putBoolean("arrowMode", arrowMode).apply();
+        showArrowLabel();
+        place();
+    }
+
+    private void showArrowLabel() {
+        for (LoaButton b : buttons) {
+            if (b.type == LoaButton.ARROWS) {
+                b.relabel(arrowMode ? "스킬" : "방향키");
+            }
+        }
+    }
+
+    /** Moves the pointer by a finger's drag on the game picture. */
+    private void padMove(float dx, float dy) {
+        float k = TRACKPAD_SPEED * REF_W / Math.max(1, parent.getWidth());
+        sendCursor(cursorX + dx * k, cursorY + dy * k);
+    }
+
+    private void sendCursor(float x, float y) {
+        cursorX = Math.max(0, Math.min(REF_W - 1, x));
+        cursorY = Math.max(0, Math.min(REF_H - 1, y));
+        conn.sendMousePosition((short) Math.round(cursorX), (short) Math.round(cursorY), (short) REF_W, (short) REF_H);
     }
 
     boolean isEditing() {
@@ -384,10 +508,8 @@ public class LoaControls {
     }
 
     private void pointAt(double angle, float reach) {
-        int x = Math.round(HERO_X * REF_W + (float) Math.cos(angle) * reach * REF_H);
-        int y = Math.round(HERO_Y * REF_H + (float) Math.sin(angle) * reach * REF_H);
-        conn.sendMousePosition((short) Math.max(0, Math.min(REF_W - 1, x)),
-                (short) Math.max(0, Math.min(REF_H - 1, y)), (short) REF_W, (short) REF_H);
+        sendCursor(HERO_X * REF_W + (float) Math.cos(angle) * reach * REF_H,
+                HERO_Y * REF_H + (float) Math.sin(angle) * reach * REF_H);
     }
 
     void move(double angle) {
@@ -410,7 +532,8 @@ public class LoaControls {
     }
 
     void press(LoaButton b) {
-        if (b.type == LoaButton.AIMED && aiming == null && !moving) {
+        // With the trackpad on, a skill goes where the player put the pointer
+        if (b.type == LoaButton.AIMED && aiming == null && !moving && !trackpad) {
             pointAt(facing, FACE_REACH);
         }
         b.aimed = false;
@@ -771,6 +894,15 @@ public class LoaControls {
                 if (moving && aiming == null) {
                     pointAt(facing, MOVE_REACHES[moveReach]);
                 }
+                showToolbar();
+            });
+            tool(trackpad ? "화면 트랙패드: 켜짐" : "화면 트랙패드: 꺼짐", () -> {
+                trackpad = !trackpad;
+                prefs.edit().putBoolean("trackpad", trackpad).apply();
+                showToolbar();
+            });
+            tool(arrowMode ? "방향키 모드: 켜짐" : "방향키 모드: 꺼짐", () -> {
+                toggleArrows();
                 showToolbar();
             });
             tool("마우스 숨김/표시", this::toggleCursor);
