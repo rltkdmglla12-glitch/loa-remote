@@ -125,6 +125,8 @@ public class LoaControls {
     private float cursorX = REF_W / 2f, cursorY = REF_H / 2f;
     private static final float TRACKPAD_SPEED = 1.4f;
     private static final long TWO_FINGER_TAP_MS = 400;
+    private static final long ONE_FINGER_TAP_MS = 250;
+    private static final int TAP_SLOP_DP = 10;
     private static final Set<String> ARROW_IDS =
             new HashSet<>(Arrays.asList("up", "down", "left", "right", "sp"));
     /** Buttons kept in arrow key mode as well. */
@@ -285,6 +287,9 @@ public class LoaControls {
         /** A second finger came down during this touch: a right click if it ends soon. */
         private boolean twoFingers;
         private long secondDownTime;
+        /** When the first finger came down and how far it has wandered, for a one-finger tap. */
+        private long downTime;
+        private float wander;
 
         @SuppressLint("ClickableViewAccessibility")
         @Override
@@ -312,6 +317,8 @@ public class LoaControls {
             if (trackpad) {
                 pad = true;
                 twoFingers = false;
+                downTime = e.getEventTime();
+                wander = 0;
                 padPointer = e.getPointerId(0);
                 lastX = e.getX();
                 lastY = e.getY();
@@ -335,6 +342,7 @@ public class LoaControls {
                         if (e.getPointerCount() == 1 && !twoFingers) {
                             padMove(e.getX(i) - lastX, e.getY(i) - lastY);
                         }
+                        wander += (float) Math.hypot(e.getX(i) - lastX, e.getY(i) - lastY);
                         lastX = e.getX(i);
                         lastY = e.getY(i);
                     }
@@ -353,6 +361,11 @@ public class LoaControls {
                         // Two-finger tap: right click where the pointer is
                         conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
                         handler.postDelayed(() -> conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT), TAP_MS);
+                    } else if (!twoFingers && e.getEventTime() - downTime < ONE_FINGER_TAP_MS
+                            && wander < dp(TAP_SLOP_DP)) {
+                        // One-finger tap: left click where the pointer is
+                        conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
+                        handler.postDelayed(() -> conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT), TAP_MS);
                     }
                     pad = false;
                     break;
