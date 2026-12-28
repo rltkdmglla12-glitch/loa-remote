@@ -99,8 +99,14 @@ public class LoaControls {
             {"에포나 의뢰", "Alt+J", R.drawable.loa_cmd_epona, new int[]{0xA4, 0x4A}},
             {"악보", "F2", R.drawable.loa_cmd_song, new int[]{0x71}},
             {"비프로스트", "Alt+W", R.drawable.loa_cmd_bifrost, new int[]{0xA4, 0x57}},
+            {LoaControls.QUIT, "Alt+F4", R.drawable.loa_cmd_quit, new int[]{0xA4, 0x73}},
     };
-    private static final int MENU_COLUMNS = 4;
+    private static final int MENU_COLUMNS = 5;
+    /** Closes the game, so it asks for a second tap first. */
+    private static final String QUIT = "게임 종료";
+    private static final long QUIT_CONFIRM_MS = 3000;
+    private long quitArmedUntil;
+    private TextView quitHint;
     private final View.OnLayoutChangeListener layoutListener;
 
     private boolean visible, buttonsOff, editing, stopped;
@@ -531,10 +537,23 @@ public class LoaControls {
             }
             Object[] c = COMMANDS[i];
             int[] keys = (int[]) c[3];
-            row.addView(menuCell((String) c[0], (String) c[1], (Integer) c[2], () -> {
+            boolean quit = QUIT.equals(c[0]);
+            View cell = menuCell((String) c[0], (String) c[1], (Integer) c[2], () -> {
+                if (quit && SystemClock.uptimeMillis() > quitArmedUntil) {
+                    // First tap only arms it
+                    quitArmedUntil = SystemClock.uptimeMillis() + QUIT_CONFIRM_MS;
+                    quitHint.setText("한 번 더");
+                    quitHint.setTextColor(0xFFFF7A6B);
+                    handler.postDelayed(this::disarmQuit, QUIT_CONFIRM_MS);
+                    return;
+                }
                 closeMenu();
                 command(keys);
-            }), new LinearLayout.LayoutParams(dp(76), LinearLayout.LayoutParams.WRAP_CONTENT));
+            });
+            if (quit) {
+                quitHint = (TextView) ((LinearLayout) cell).getChildAt(2);
+            }
+            row.addView(cell, new LinearLayout.LayoutParams(dp(76), LinearLayout.LayoutParams.WRAP_CONTENT));
         }
         return panel;
     }
@@ -609,6 +628,15 @@ public class LoaControls {
 
     private void closeMenu() {
         menu.setVisibility(View.GONE);
+        quitArmedUntil = 0;
+        disarmQuit();
+    }
+
+    private void disarmQuit() {
+        if (quitHint != null && SystemClock.uptimeMillis() > quitArmedUntil) {
+            quitHint.setText("Alt+F4");
+            quitHint.setTextColor(0xFF9C8F78);
+        }
     }
 
     private void command(int[] keys) {
