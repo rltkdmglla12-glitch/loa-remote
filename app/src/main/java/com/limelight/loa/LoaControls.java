@@ -100,6 +100,7 @@ public class LoaControls {
             {"에포나 의뢰", "Alt+J", R.drawable.loa_cmd_epona, new int[]{0xA4, 0x4A}},
             {"악보", "F2", R.drawable.loa_cmd_song, new int[]{0x71}},
             {"비프로스트", "Alt+W", R.drawable.loa_cmd_bifrost, new int[]{0xA4, 0x57}},
+            {"통합거래소", "Ctrl+=", R.drawable.loa_cmd_market, new int[]{0xA2, 0xBB}},
             {LoaControls.QUIT, "Alt+F4", R.drawable.loa_cmd_quit, new int[]{0xA4, 0x73}},
     };
     private static final int MENU_COLUMNS = 5;
